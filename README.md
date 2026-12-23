@@ -19,7 +19,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/flow-dark.svg">
-    <img alt="Voice notes, texts, bill photos and payment popups wait in one Telegram chat, your AI model reads them, you approve, and they land in Spend; entries typed in Budgy land there too, and your bank statement checks Spend whenever you drop one. Separately, Zerodha and Groww, Wint's report and CAS statements fill in Wealth" src="docs/assets/flow-light.svg">
+    <img alt="Voice notes, texts, bill photos and payment popups wait in one Telegram chat, your AI model fills them in, you approve, and they land in Spend beside your direct entries, while your bank statement catches what you missed. Separately, your accounts and emergency fund, Zerodha and Groww, CAS statements and bond reports fill in Wealth" src="docs/assets/flow-light.svg">
   </picture>
 </p>
 

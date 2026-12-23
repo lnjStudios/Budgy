@@ -22,10 +22,10 @@ RUPEE_FONT = Path("/usr/share/fonts/truetype/ubuntu/UbuntuSans[wdth,wght].ttf")
 
 THEMES = {
     "light": dict(bg="#e9edf2", hi="#ffffff", lo="#c5cdd9", text="#1f2933", text2="#4d5866", text3="#667181",
-                  accent="#0e8f80", accent_text="#0a6d62", line="#d3dae4",
+                  accent="#0e8f80", accent_text="#0a6d62", on_accent="#ffffff", line="#d3dae4",
                   s=["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6"]),
     "dark": dict(bg="#22262e", hi="#2d323c", lo="#16191e", text="#eef1f5", text2="#bcc5d0", text3="#94a0ae",
-                 accent="#35c3b0", accent_text="#5fd8c7", line="#343a45",
+                 accent="#35c3b0", accent_text="#5fd8c7", on_accent="#06221f", line="#343a45",
                  s=["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9"]),
 }
 W, H = 1280, 420
@@ -115,21 +115,21 @@ def donut(cx, cy, r, width, parts, colors, gap=0.012):
 
 def banner(t):
     svg = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}">',
-           "<title>Budgy: a household's spending, plan and net worth, self-hosted</title>", filters(t),
+           "<title>Budgy: the budget tracker you don't have to sit down for, on your own machine</title>", filters(t),
            f'<rect width="{W}" height="{H}" rx="28" fill="{t["bg"]}"/>']
 
     # Left: the mark, the name, what it is, what it does.
     svg.append(card(72, 70, 116, 116, t, r=34))
     svg.append(logo(84, 82, 92))
     svg.append(text("Budgy", 220, 160, 92, 600, t["text"])[0])
-    svg.append(text("Spending, plan and net worth for one household,", 74, 238, 25, 400, t["text2"])[0])
-    svg.append(text("on your own machine. No cloud, no account.", 74, 272, 25, 400, t["text2"])[0])
+    svg.append(text("The budget tracker you don't have to sit down for.", 74, 238, 25, 400, t["text2"])[0])
+    svg.append(text("Runs on your own machine. No account, no subscription.", 74, 272, 25, 400, t["text2"])[0])
     x = 74
-    for label in ("Logs itself with AI", "Checked by your bank", "Brokers built in"):
+    for label in ("Log by voice or a tap", "Check against bank", "Zerodha, Groww, CAS"):
         _, w = text(label, 0, 0, 16, 500)
-        svg.append(card(x, 316, w + 36, 40, t, r=20, f="raised-sm"))
-        svg.append(text(label, x + 18, 341, 16, 500, t["accent_text"])[0])
-        x += w + 36 + 16
+        svg.append(card(x, 316, w + 48, 40, t, r=20, f="raised-sm"))
+        svg.append(text(label, x + 24, 341, 16, 500, t["accent_text"])[0])
+        x += w + 48 + 22
 
     # Right: three tiles from the app.
     svg.append(card(744, 56, 464, 140, t))
@@ -161,7 +161,7 @@ def banner(t):
     return "\n".join(svg)
 
 
-FW, FH = 1280, 400
+FW, FH = 1280, 736
 
 
 def arrow(points, t, label=None, at=None):
@@ -181,41 +181,83 @@ def arrow(points, t, label=None, at=None):
     return "".join(out)
 
 
-def step(x, y, w, h, title, sub, t, accent=False):
-    out = [card(x, y, w, h, t, r=22)]
-    if accent:
-        out.append(f'<rect x="{x + 18}" y="{y + 18}" width="6" height="{h - 36}" rx="3" fill="{t["accent"]}"/>')
-    tx = x + (38 if accent else 22)
-    out.append(text(title, tx, y + h / 2 - 4, 21, 600, t["accent_text"] if accent else t["text"])[0])
-    out.append(text(sub, tx, y + h / 2 + 20, 14, 400, t["text2"])[0])
+def step(x, y, w, h, title, sub, t, filled=False):
+    """A raised card with a title and a line under it; `filled` paints it teal, like the app's primary buttons."""
+    if filled:
+        out = [f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="22" fill="{t["accent"]}" filter="url(#raised)"/>']
+        title_fill, sub_fill = t["on_accent"], t["on_accent"]
+    else:
+        out = [card(x, y, w, h, t, r=22)]
+        title_fill, sub_fill = t["text"], t["text2"]
+    out.append(text(title, x + w / 2, y + h / 2 - 4, 21, 600, title_fill, anchor="middle")[0])
+    sub_svg = text(sub, x + w / 2, y + h / 2 + 20, 14, 400, sub_fill, anchor="middle")[0]
+    out.append(sub_svg.replace("<path ", '<path opacity="0.82" ') if filled else sub_svg)
     return "".join(out)
 
 
+def well(x, y, w, h, label, t):
+    """A sunken panel with a small caps heading, holding raised cards."""
+    return (f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="32" fill="{t["bg"]}" filter="url(#inset)"/>'
+            + text(label, x + 32, y + 46, 13, 600, t["text3"], spacing=0.12)[0])
+
+
+def line(points, t):
+    d = "M" + " L".join(f"{x} {y}" for x, y in points)
+    return f'<path d="{d}" fill="none" stroke="{t["text3"]}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>'
+
+
 def flow(t):
-    """How a spend gets in: whatever you leave behind, read by a model, approved, then checked by the bank."""
+    """Top down: every way to log -> Telegram -> your model -> you approve -> Spend, with typed entries and the
+    bank statement beside Spend; on the right, the investment sources filling in Wealth."""
     svg = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{FW}" height="{FH}" viewBox="0 0 {FW} {FH}">',
-           "<title>How Budgy logs: voice notes, texts, bills and payment popups go to Telegram, an AI model turns them "
-           "into entries you approve, your bank statement checks them, and brokers fill in Wealth</title>", filters(t),
+           "<title>How Budgy logs: voice notes, texts, bill photos and payment popups wait in Telegram, your AI model "
+           "fills them in, you approve and they land in Spend, beside direct entries, and your bank statement catches what "
+           "you missed; your accounts, emergency fund, Zerodha, Groww, CAS and bond reports fill in Wealth</title>", filters(t),
            f'<rect width="{FW}" height="{FH}" rx="28" fill="{t["bg"]}"/>']
-    # Row 1: what you leave behind -> Telegram -> the model -> you -> the ledger.
-    for i, label in enumerate(("Voice note", "One-line text", "Photo of a bill", "Payment popup")):
-        y = 40 + i * 52
-        svg.append(card(40, y, 196, 38, t, r=19, f="raised-sm"))
-        svg.append(text(label, 138, y + 25, 15, 500, t["accent_text"], anchor="middle")[0])
-    svg.append(arrow([(252, 135), (290, 135)], t))
-    svg.append(step(300, 85, 196, 100, "Telegram", "one chat, any time", t))
-    svg.append(arrow([(506, 135), (544, 135)], t))
-    svg.append(step(554, 85, 236, 100, "AI model", "Gemini · Groq · local", t, accent=True))
-    svg.append(arrow([(800, 135), (838, 135)], t))
-    svg.append(step(848, 85, 176, 100, "You approve", "one tap, in Review", t))
-    svg.append(arrow([(1034, 135), (1072, 135)], t))
-    svg.append(step(1082, 85, 158, 100, "Spend", "your ledger", t))
-    # Row 2: the bank checks the ledger; brokers fill in Wealth.
-    svg.append(step(848, 268, 200, 92, "Bank statement", "every row matched", t))
-    svg.append(arrow([(1058, 314), (1161, 314), (1161, 197)], t, "checks", (1112, 302)))
-    svg.append(step(40, 268, 456, 92, "Zerodha · Groww · CAS · Wint", "synced read-only", t))
-    svg.append(arrow([(506, 314), (544, 314)], t))
-    svg.append(step(554, 268, 236, 92, "Wealth", "net worth, by itself", t))
+
+    # Left well: logging, one column down the middle.
+    svg.append(well(40, 40, 820, 656, "EVERY WAY TO LOG", t))
+    cx = 450
+    chips = [(83 + i * 188, label) for i, label in enumerate(("Voice note", "Text", "Bill photo", "Payment popup"))]
+    for x, label in chips:
+        svg.append(card(x, 112, 170, 42, t, r=21, f="raised-sm"))
+        svg.append(text(label, x + 85, 139, 16, 500, t["accent_text"], anchor="middle")[0])
+        svg.append(line([(x + 85, 166), (x + 85, 180)], t))
+    svg.append(line([(chips[0][0] + 85, 180), (chips[-1][0] + 85, 180)], t))
+    svg.append(arrow([(cx, 180), (cx, 204)], t))
+
+    column = [("Telegram", "one chat for all of it", ("holds every note while Budgy", "is off or unreachable")),
+              ("Your AI model", "Gemini, Groq or local Gemma", ("say it in your own language,", "it fills in every field")),
+              ("You approve", "one tap, in Review", ("nothing is saved until you do",))]
+    y = 212
+    for title, sub, aside in column:
+        svg.append(step(cx - 130, y, 260, 84, title, sub, t))
+        top = y + 47 - 10 * (len(aside) - 1)   # the lines sit centred on the card
+        svg.append(f'<circle cx="{cx + 158}" cy="{top - 5}" r="3" fill="{t["accent"]}"/>')
+        for i, said in enumerate(aside):
+            svg.append(text(said, cx + 172, top + 20 * i, 14, 400, t["text3"])[0])
+        svg.append(arrow([(cx, y + 96), (cx, y + 112)], t))
+        y += 120
+
+    # The ledger, with what you type on one side and the bank's check on the other.
+    svg.append(step(cx - 130, y, 260, 84, "Spend", "your ledger", t, filled=True))
+    svg.append(step(72, y, 214, 84, "Direct entry", "typed into Budgy", t))
+    svg.append(arrow([(298, y + 42), (310, y + 42)], t))
+    svg.append(step(614, y, 214, 84, "Bank statement", "catches what you missed", t))
+    svg.append(arrow([(602, y + 42), (590, y + 42)], t))
+
+    # Right well: what you own, evenly spaced from the chips' row down to Wealth, which sits beside Spend.
+    svg.append(well(900, 40, 340, 656, "SAVINGS & INVESTMENTS", t))
+    sources = [("Bank & cash", "accounts and emergency fund"), ("Zerodha · Groww", "synced straight from the broker"),
+               ("CAS", "any broker, any fund"), ("Bond reports", "Wint's, to the paisa")]
+    bus, gap = 1206, (y - 112) / len(sources)
+    for i, (title, sub) in enumerate(sources):
+        sy = 112 + i * gap
+        svg.append(step(932, sy, 244, 84, title, sub, t))
+        svg.append(line([(1188, sy + 42), (bus, sy + 42)], t))
+    svg.append(line([(bus, 154), (bus, y + 42)], t))
+    svg.append(arrow([(bus, y + 42), (1188, y + 42)], t))
+    svg.append(step(932, y, 244, 84, "Wealth", "net worth, kept current", t, filled=True))
     svg.append("</svg>")
     return "\n".join(svg)
 
