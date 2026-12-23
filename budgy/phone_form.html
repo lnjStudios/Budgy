@@ -1,0 +1,434 @@
+<!doctype html>
+<!-- Budgy's payment form for the phone, made in Prefs > Automation > Automate Phone.
+     Put the bot's token (from BotFather) between the quotes of the bot-token line below, then paste
+     all of it into the Web View of a MacroDroid Custom Scene. MacroDroid fills in one global variable,
+     alert (the bank's notification, or empty). It swaps any single word in braces or brackets: keep
+     those out of the HTML and CSS (phone.py packs the script). -->
+<html lang="en">
+<head>
+<meta name="bot-token" content="PASTE-THE-BOT-TOKEN-HERE">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400..600&display=swap">
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #22262e; --hi: #2d323c; --lo: #16191e;
+  --text: #eef1f5; --text-2: #bcc5d0; --text-3: #94a0ae;
+  --accent: #35c3b0; --accent-text: #5fd8c7; --on-accent: #06221f; --bad: #f59a9a;
+  --raised: 5px 5px 12px var(--lo), -5px -5px 12px var(--hi);
+  --inset: inset 4px 4px 9px var(--lo), inset -4px -4px 9px var(--hi);
+}
+* { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+body { background: var(--bg); color: var(--text); font: 400 17px/1.35 Outfit, system-ui, sans-serif; }
+form, #done { max-width: 460px; min-height: 100dvh; margin: 0 auto; display: flex; flex-direction: column;
+  padding: max(40px, env(safe-area-inset-top)) 22px env(safe-area-inset-bottom); }
+form { gap: 22px; }
+button, input, textarea { font: inherit; color: inherit; border: 0; outline: 0; background: var(--bg); }
+button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.brand { display: flex; align-items: center; gap: 12px; font-size: 19px; font-weight: 600; }
+.brand svg { width: 36px; height: 36px; border-radius: 11px; box-shadow: var(--raised); }
+.who { margin-left: auto; color: var(--text-3); font-size: 15px; font-weight: 400; }
+h1 { font-size: 23px; font-weight: 600; overflow-wrap: anywhere; }
+.amount { display: flex; align-items: center; justify-content: center; gap: 6px; border-radius: 24px;
+  padding: 14px; box-shadow: var(--inset); font-size: 44px; font-weight: 600; }
+.amount span { color: var(--text-3); font-weight: 400; font-size: 32px; }
+.amount input { background: none; outline: 0; max-width: 80%; padding: 0; }
+input::placeholder { color: var(--text-3); }
+.label { display: block; color: var(--text-2); font-size: 15px; margin-bottom: 10px; }
+.picks { display: flex; flex-wrap: wrap; gap: 12px; }
+.picks button { flex: 1 0 auto; min-height: 48px; padding: 0 16px; border-radius: 16px; box-shadow: var(--raised);
+  font-weight: 500; color: var(--text-2); }
+.picks .on { box-shadow: var(--inset); color: var(--accent-text); }
+.seg { --n: 1; --i: 0; position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 6px;
+  border-radius: 999px; box-shadow: var(--inset); }
+.seg::before { content: ""; position: absolute; top: 6px; bottom: 6px; left: 6px; width: calc((100% - 12px) / var(--n));
+  border-radius: 999px; background: var(--bg); box-shadow: 3px 3px 8px var(--lo), -3px -3px 8px var(--hi);
+  transform: translateX(calc(100% * var(--i))); transition: transform .22s ease; }
+.seg button { position: relative; min-height: 44px; padding: 0 6px; border-radius: 999px; background: none;
+  font-size: 16px; font-weight: 500; line-height: 1.15; color: var(--text-3); transition: color .22s; }
+.seg .on { color: var(--accent-text); }
+@media (prefers-reduced-motion: reduce) { .seg::before, .seg button { transition: none; } }
+.box { width: 100%; min-height: 50px; padding: 0 16px; border-radius: 16px; box-shadow: var(--inset); }
+/* Tags: chips in the box, the one being typed after them; suggestions under it, a tap each. */
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; }
+#tagged { display: contents; }
+.chips:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+.chips input:focus-visible { outline: 0; }
+.chips input { flex: 1; min-width: 110px; min-height: 34px; background: none; padding: 0 4px; }
+.chip { min-height: 34px; padding: 0 12px; border-radius: 999px; box-shadow: var(--raised); color: var(--accent-text); font-size: 15px; font-weight: 500; }
+.hints { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.hints:empty { display: none; }
+.hints button { min-height: 36px; padding: 0 14px; border-radius: 999px; box-shadow: var(--raised); color: var(--text-2); font-size: 15px; }
+.row { display: flex; gap: 12px; margin-top: 12px; }
+.row input { flex: 1; min-width: 0; }
+.row .part { flex: 0 0 38%; }
+.seg.ways { margin-top: 12px; }
+/* The description takes whatever height is left, so Paid from and the buttons sit at the bottom. */
+.grow { flex: 1; display: flex; flex-direction: column; }
+textarea.box { flex: 1; padding: 13px 16px; resize: none; }
+.end { position: sticky; bottom: 0; margin: 0 -22px; padding: 8px 22px 16px; background: var(--bg);
+  display: grid; gap: 12px; }
+#error { color: var(--bad); text-align: center; font-size: 15px; }
+#error:empty { display: none; }
+.end button { min-height: 56px; border-radius: 999px; font-weight: 600; font-size: 18px; box-shadow: var(--raised); }
+#save { background: var(--accent); color: var(--on-accent); }
+.saves { display: flex; flex-direction: row-reverse; gap: 14px; }   /* Save on the right, yet first: the Enter key presses it */
+.saves button { flex: 1; }
+#more { color: var(--accent-text); }
+.saves button:disabled { opacity: .55; }
+#default { margin-top: -12px; text-align: center; color: var(--text-3); font-size: 15px; }
+#default:empty { display: none; }
+#default b { color: var(--accent-text); font-weight: 600; }
+#sent { margin-top: 4px; color: var(--accent-text); font-size: 15px; }
+#sent:empty { display: none; }
+#skip { min-height: 48px; font-size: 16px; font-weight: 500; color: var(--text-2); }
+dialog { margin: auto; width: min(340px, calc(100vw - 44px)); padding: 24px; border: 0; border-radius: 24px; background: var(--bg);
+  color: var(--text); text-align: center; }
+dialog::backdrop { background: rgb(0 0 0 / .6); }
+dialog p { margin: 8px 0 22px; color: var(--text-2); }
+dialog div { display: grid; gap: 12px; }
+dialog button { min-height: 50px; border-radius: 999px; font-weight: 600; box-shadow: var(--raised); color: var(--text-2); }
+#close { background: var(--accent); color: var(--on-accent); }
+#done { align-items: center; justify-content: center; gap: 10px; text-align: center; }
+#done svg { width: 96px; padding: 26px; border-radius: 50%; box-shadow: var(--raised); color: var(--accent); margin-bottom: 18px; }
+#done p { color: var(--text-3); overflow-wrap: anywhere; }
+#done small { margin-top: 24px; color: var(--text-3); }
+.off { padding: 40px 22px 0; text-align: center; color: var(--accent-text); }
+.gone { display: none !important; }
+</style>
+</head>
+<body>
+<!-- A textarea keeps any character in an alert harmless. -->
+<textarea class="gone" id="v-alert">{v=alert}</textarea>
+
+<noscript><p class="off">This view does not run the form. Press the eye (preview), or open the scene from a macro.</p></noscript>
+<form id="form" autocomplete="off">
+  <div class="brand"><!--LOGO-->Budgy<span class="who" id="who"></span></div>
+  <div><h1 id="title"></h1><p id="sent" role="status"></p></div>
+  <label class="amount"><span>₹</span><input id="amount" inputmode="decimal" placeholder="0" aria-label="Amount in rupees"></label>
+  <p id="default" role="status"></p>
+  <div><span class="label">What was it for?</span><div class="picks" id="kinds"></div></div>
+  <div id="which"><span class="label">Which one?</span><div class="picks" id="usual"></div></div>
+  <label class="grow"><span class="label">Description</span><textarea class="box" id="note" rows="1" maxlength="120" placeholder="Describe the spend"></textarea></label>
+  <div><div class="box chips" id="tagbox"><span id="tagged"></span><input id="tag" maxlength="30" enterkeyhint="done" placeholder="Add tags" aria-label="Add tags"></div>
+    <div class="hints" id="taghints"></div></div>
+  <div><div class="seg" id="shares" role="group" aria-label="Shared with someone?"></div>
+    <div class="seg ways gone" id="ways"></div>
+    <div class="row gone" id="with"><input class="box" id="person" maxlength="40" enterkeyhint="done" placeholder="With whom?" aria-label="With whom">
+      <input class="box part" id="part" inputmode="decimal" aria-label="Their part in rupees"></div>
+    <div class="hints" id="names"></div></div>
+  <div><span class="label">Paid from</span><div class="seg" id="accounts"></div></div>
+  <div class="end"><p id="error" role="alert"></p><div class="saves"><button id="save">Save</button><button id="more">Add more</button></div>
+    <button type="button" id="skip"></button></div>
+</form>
+
+<dialog id="sure" aria-labelledby="sure-title">
+  <h1 id="sure-title">Are you sure?</h1><p>Nothing will be logged.</p>
+  <div><button type="button" id="close">Close the form</button><button type="button" id="stay">Go back</button></div>
+</dialog>
+
+<div id="done" class="gone" role="status">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5.5 5.5L20 7"/></svg>
+  <h1 id="result"></h1><p id="saved"></p><small id="back"></small>
+</div>
+
+<script>
+const BUDGY = "DETAILS";
+
+const $ = (id) => document.getElementById(id);
+// A variable MacroDroid does not have is left as typed, braces and all: the same as empty.
+const given = (id) => { const v = $("v-" + id).value.trim(); return v.startsWith("{v=") ? "" : v; };
+// The bot's token, pasted into the page itself (the bot-token line at the top): no variable needed.
+const token = document.querySelector('meta[name="bot-token"]').content.trim();
+const tokenOk = /^\d+:[\w-]{30,}$/.test(token);
+
+// ---------- the bank's alert: amount, shop and account ----------
+const alertText = given("alert");
+const first = (pattern) => (alertText.match(pattern) || [""]).at(0).trim();
+const paid = first(/(?<=(?:rs|rs\.|inr|₹|debited by|debited for)\s{0,2})\d[\d,]*(?:\.\d{1,2})?/i).replace(/,/g, "").replace(/\.0+$/, "");
+const shop = first(/(?<=(?:\bto|UPI\/P2(?:A|M)\/\d{6,16}\/)\s{0,2})(?!Cust\b)[A-Z][\w &.'@-]{1,39}?(?=\s+(?:ref|on|via|from|using)|[\r\n;\/,]|\.?\s*$)/i);
+const named = (account) => {
+  const bare = account.replace(/\(.*?\)/g, "").trim().toLowerCase();
+  const word = bare.split(" ").at(0);
+  const text = alertText.toLowerCase();
+  return text.includes(bare) || (!/^(upi|cash|wallet|bank|my)$/.test(word) && text.includes(word));
+};
+const bank = alertText && BUDGY.accounts.find(named);
+
+// ---------- the form ----------
+const weekend = [0, 6].includes(new Date().getDay());
+const usualFor = (kind) => BUDGY.usual.filter((u) => u.kind === kind && (u.days === "all" || (u.days === "weekends") === weekend));
+const picked = { kinds: "", usual: null, accounts: bank || BUDGY.account, shares: "Mine", ways: "New" };
+// Money with someone outside the household: split (your share spent, theirs lent), lent, borrowed, or settled up.
+const SHARES = ["Mine", "Split", "Lent", "Borrowed"];
+const WAYS = { Lent: ["New", "Got back"], Borrowed: ["New", "Paid back"] };
+const fold = (text) => text.trim().toLowerCase();
+let ownAccount = Boolean(bank);   // told by the alert or by you: the usual day leaves it alone
+// The usual day's amount is only a default, shown grey in the box: anything typed (or read from the alert) is final.
+const typed = () => $("amount").value.replace(/[,\s₹]/g, "");
+const usualAmount = () => (picked.usual ? String(picked.usual.amount) : "");
+function sayDefault() {
+  const usual = usualAmount(), own = typed();
+  $("amount").placeholder = usual || "0";
+  $("part").placeholder = half() ? "₹" + half() : "Their part";
+  const note = $("default");
+  if (usual && !own) note.replaceChildren("Usual ₹" + usual + ". Type to change it.");
+  else if (usual && own !== usual) note.replaceChildren("Saving ", Object.assign(document.createElement("b"), { textContent: "₹" + own }), ", not the usual ₹" + usual + ".");
+  else note.replaceChildren();
+}
+
+// As wide as the amount itself, so it stays centred with its rupee sign.
+const ruler = document.createElement("canvas").getContext("2d");
+const fit = () => {
+  ruler.font = getComputedStyle($("amount")).font;
+  $("amount").style.width = Math.ceil(ruler.measureText($("amount").value || $("amount").placeholder).width) + 6 + "px";
+};
+// One of the usual day's items (or none): its account where nothing better is known, its amount as the default.
+function takeUsual(u) {
+  picked.usual = u || null;
+  if (!ownAccount) picked.accounts = u ? u.account : BUDGY.account;
+}
+const choose = {
+  kinds(text) { picked.kinds = picked.kinds === text ? "" : text; takeUsual(usualFor(picked.kinds).at(0)); },
+  usual(u) { takeUsual(u); },
+  accounts(text) { picked.accounts = text; ownAccount = true; },
+  shares(text) { picked.shares = text; picked.ways = "New"; },
+  ways(text) { picked.ways = text; },
+};
+// Half of the amount: their part of a split unless typed.
+const half = () => { const a = Number(typed() || usualAmount()); return a ? String(Math.round(a * 50) / 100) : ""; };
+// A row of one-tap suggestions under a box; pressing one keeps the keyboard up.
+function hints(id, list, pick, label = (x) => x) {
+  $(id).replaceChildren(...list.map((item) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = label(item);
+    b.onpointerdown = (e) => e.preventDefault();
+    b.onclick = () => pick(item);
+    return b;
+  }));
+}
+
+// ---------- tags: chips, suggested from the ones already in use (baked into the page, nothing fetched) ----------
+const tags = [];
+const taken = (t) => tags.some((x) => fold(x) === fold(t));
+function addTag(text) {
+  const name = text.replace(/\s+/g, " ").trim();
+  if (name && !taken(name)) tags.push(BUDGY.tags.find((t) => fold(t) === fold(name)) || name);
+}
+function tagHints() {
+  const typed = fold($("tag").value), left = BUDGY.tags.filter((t) => !taken(t));
+  if (!typed) return document.activeElement === $("tag") ? left.slice(0, 6) : [];
+  const starts = left.filter((t) => fold(t).startsWith(typed));
+  return [...starts, ...left.filter((t) => !starts.includes(t) && fold(t).includes(typed))].slice(0, 6);
+}
+function drawTags() {
+  $("tagged").replaceChildren(...tags.map((t, i) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip";
+    b.textContent = t + " ×";
+    b.setAttribute("aria-label", "Remove the tag " + t);
+    b.onclick = () => { tags.splice(i, 1); drawTags(); };
+    return b;
+  }));
+  hints("taghints", tagHints(), (t) => { addTag(t); $("tag").value = ""; drawTags(); });
+}
+$("tag").oninput = () => {   // a comma adds exactly what was typed (Android's keyboards send no key for it)
+  const parts = $("tag").value.split(",");
+  if (parts.length > 1) { parts.slice(0, -1).forEach(addTag); $("tag").value = parts.at(-1).trimStart(); }
+  drawTags();
+};
+$("tag").onkeydown = (e) => {
+  if (e.key === "Enter") {   // the tag typed, or the first suggestion for it
+    e.preventDefault();
+    const typed = $("tag").value, exact = BUDGY.tags.find((t) => fold(t) === fold(typed));
+    addTag(exact || (typed.trim() && tagHints()[0]) || typed);
+    $("tag").value = "";
+    drawTags();
+  } else if (e.key === "Backspace" && !$("tag").value && tags.length) { tags.pop(); drawTags(); }
+};
+$("tag").onfocus = drawTags;
+$("tag").onblur = () => { addTag($("tag").value); $("tag").value = ""; drawTags(); };
+
+// ---------- who it was shared with: names used before, a tap each ----------
+// Paying back pairs with what is open (as of the last sync): each person with what is left, a tap
+// fills the name and, with no amount yet, all of it. Review checks it against what is open then.
+const owing = () => picked.ways === "New" ? null : BUDGY.open[ picked.shares === "Lent" ? "lent" : "borrowed" ];
+function drawNames() {
+  const typed = fold($("person").value), open = owing();
+  if (open && open.length) {
+    const left = open.filter((o) => fold(o.name) !== typed && fold(o.name).includes(typed));
+    hints("names", left, (o) => {
+      $("person").value = o.name;
+      if (!$("amount").value) $("amount").value = String(o.left);
+      draw();
+    }, (o) => o.name + " · ₹" + o.left.toLocaleString("en-IN"));
+    return;
+  }
+  const list = picked.shares === "Mine" ? [] : BUDGY.people.filter((p) => fold(p) !== typed && fold(p).includes(typed)).slice(0, 5);
+  hints("names", list, (p) => { $("person").value = p; drawNames(); });
+}
+$("person").oninput = drawNames;
+$("person").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("person").blur(); } };
+function fill(list, options, text) {
+  $(list).replaceChildren(...options.map((option) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = text(option);
+    const on = picked[ list ] === option;
+    b.className = on ? "on" : "";
+    b.setAttribute("aria-pressed", on);
+    b.onclick = () => { choose[ list ](option); draw(); };
+    return b;
+  }));
+}
+function draw() {
+  $("error").textContent = "";
+  const several = usualFor(picked.kinds);   // two commutes a day: say which
+  fill("kinds", BUDGY.kinds, (x) => x);
+  fill("usual", several, (u) => u.label + " (₹" + u.amount + ")");
+  const ways = WAYS[picked.shares] || [];
+  for (const [list, options] of [["accounts", BUDGY.accounts], ["shares", SHARES], ["ways", ways]]) {
+    fill(list, options, (x) => x);
+    $(list).style.setProperty("--n", options.length);
+    $(list).style.setProperty("--i", options.indexOf(picked[ list ]));
+  }
+  $("which").classList.toggle("gone", several.length < 2);
+  $("ways").classList.toggle("gone", !ways.length);
+  $("with").classList.toggle("gone", picked.shares === "Mine");
+  $("part").classList.toggle("gone", picked.shares !== "Split");
+  drawNames();
+  sayDefault();
+  fit();
+}
+$("who").textContent = BUDGY.name;
+$("title").textContent = shop ? "Paid to " + shop : paid ? "What was this?" : "Spent anything?";
+$("skip").textContent = paid ? "Not a spend" : "Didn't spend";
+$("amount").value = paid;
+$("more").classList.toggle("gone", Boolean(alertText));   // an alert is one payment
+$("amount").oninput = () => { sayDefault(); fit(); };
+$("form").addEventListener("input", () => { $("error").textContent = ""; });
+$("note").onkeydown = (e) => {   // one line, as the box was: Enter saves
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("form").requestSubmit($("save")); }
+};
+draw();
+
+// ---------- fitting the screen ----------
+// Zoomed so the whole form fills the screen without scrolling: bigger on a big screen, smaller on a
+// small one, but never under LEAST (text would get too small) nor laid out narrower than SMALLEST.
+// Past that it stays readable and scrolls. Room left over goes to the description box.
+const SMALLEST = 360, LEAST = 0.8;
+let fittedWidth = 0;
+function fitPage(again) {
+  if (!again && innerWidth === fittedWidth) return;   // the keyboard changes only the height: leave it be
+  fittedWidth = innerWidth;
+  const form = $("form"), body = document.body;
+  // Measured as tall as it gets: the category with the most usual items picked, its first one taken.
+  const keep = { ...picked };
+  const most = BUDGY.kinds.reduce((a, k) => (usualFor(k).length > usualFor(a).length ? k : a), BUDGY.kinds[0] || "");
+  Object.assign(picked, { kinds: most, usual: usualFor(most)[0] || null });
+  draw();
+  form.style.minHeight = "0";
+  let zoom = 1;
+  for (let i = 0; i < 5; i++) {   // the width follows the zoom and the height the width: settle in a few steps
+    body.style.zoom = zoom;
+    const next = Math.max(LEAST, Math.min(innerWidth / SMALLEST, innerHeight / (form.offsetHeight + 24)));   // unzoomed height; 24: an error line
+    if (Math.abs(next - zoom) < 0.005) break;
+    zoom = next;
+  }
+  body.style.zoom = zoom;
+  Object.assign(picked, keep);
+  draw();
+  form.style.minHeight = $("done").style.minHeight = innerHeight / zoom + "px";   // the description stretches to fill it
+}
+fitPage(true);
+addEventListener("resize", () => fitPage());
+document.fonts.ready.then(() => { fit(); fitPage(true); });
+
+// ---------- the end: say so, then have MacroDroid close the scene ----------
+// A page cannot close itself: this calls MacroDroid's own web server on the phone, whose macro
+// "Budgy close" hides the scene (docs/phone-popup.md). Nothing leaves the phone.
+const CLOSE = "http://localhost:8080/budgy-close";
+function finish(result, detail, wait) {
+  $("result").textContent = result;
+  $("saved").textContent = detail;
+  $("form").classList.add("gone");
+  $("done").classList.remove("gone");
+  const stuck = (why) => { $("back").textContent = why + " Press Back or Home to leave."; };
+  setTimeout(() => {
+    fetch(CLOSE, { mode: "no-cors" }).catch(() => stuck("MacroDroid did not answer at " + CLOSE + "."));
+    setTimeout(() => { if (!$("back").textContent) stuck("MacroDroid did not close the form."); }, 4000);
+  }, wait);
+}
+let sent = 0;
+$("skip").onclick = () => { if (sent) finish("Saved", sent + (sent === 1 ? " spend" : " spends") + " logged.", 0); else $("sure").showModal(); };
+$("stay").onclick = () => $("sure").close();
+$("close").onclick = () => { $("sure").close(); finish("Okay", "Nothing was logged.", 0); };
+
+// Saved, and the form empty again for the next one.
+function another(detail) {
+  sent += 1;
+  Object.assign(picked, { kinds: "", usual: null, accounts: BUDGY.account, shares: "Mine", ways: "New" });
+  ownAccount = false;
+  $("amount").value = $("note").value = $("tag").value = $("person").value = $("part").value = "";
+  tags.length = 0;
+  drawTags();
+  $("title").textContent = "What else?";
+  $("sent").textContent = "Saved: " + detail;
+  $("skip").textContent = "That's all";
+  draw();
+  scrollTo(0, 0);
+}
+const busy = (on) => { $("save").disabled = $("more").disabled = on; $("save").textContent = on ? "Saving…" : "Save"; };
+
+$("form").onsubmit = async (e) => {
+  e.preventDefault();
+  const more = e.submitter === $("more");
+  const line = (id) => $(id).value.replace(/\s+/g, " ").trim();
+  const amount = typed() || usualAmount(), note = line("note") || (usualFor(picked.kinds).length > 1 ? picked.usual.label : "");
+  addTag($("tag").value);
+  $("tag").value = "";
+  const share = picked.shares, back = picked.ways !== "New", who = line("person");
+  const part = $("part").value.replace(/[,\s₹]/g, "") || half();
+  const money = (text) => /^\d+(\.\d{1,2})?$/.test(text) && Number(text) > 0;
+  // Only your own spending needs a category: money lent, borrowed or settled is the person's.
+  const spent = share === "Mine" || share === "Split";
+  const problem = !money(amount) ? "Enter the amount."
+    : share !== "Mine" && !who ? "Say who it was shared with."
+    : share === "Split" && !(money(part) && Number(part) < Number(amount)) ? "Their part must be less than the amount."
+    : spent && !picked.kinds && !note ? "Pick what it was for, or describe it." : !tokenOk ? "Put the bot's token in the page: the bot-token line at the top." : "";
+  $("error").textContent = problem;
+  if (problem) return;
+  const now = new Date(), two = (n) => String(n).padStart(2, "0");
+  const lines = [
+    BUDGY.name,
+    "Date: " + now.getFullYear() + "-" + two(now.getMonth() + 1) + "-" + two(now.getDate()) + " " + two(now.getHours()) + ":" + two(now.getMinutes()),
+    "Category: " + picked.kinds, "Amount: " + amount, "Account: " + picked.accounts,
+    shop && "Paid to: " + shop, note && "Note: " + note, tags.length && "Tags: " + tags.join(", "),
+  ];
+  const shared = {
+    Split: "split with " + who + ", their part " + part,
+    Lent: back ? who + " paid me back" : "lent to " + who,
+    Borrowed: back ? "paid " + who + " back" : "borrowed from " + who,
+  }[ share ];
+  if (shared) lines.push("Share: " + shared);
+  busy(true);
+  try {
+    const r = await fetch("https://api.telegram.org/bot" + token + "/sendMessage", {
+      method: "POST", signal: AbortSignal.timeout(15000),
+      body: new URLSearchParams([["chat_id", BUDGY.chat], ["text", lines.filter(Boolean).join("\n")]]),
+    });
+    if (!r.ok) throw new Error(r.status === 401 || r.status === 404 ? "Telegram refused the token." : "Telegram refused it (" + r.status + ").");
+    const detail = ["₹" + amount, picked.kinds || note, shared, picked.accounts].filter(Boolean).join(" · ");
+    if (more) another(detail);
+    else finish("Saved", detail, 900);
+  } catch (err) {
+    $("error").textContent = err.message.startsWith("Telegram") ? err.message : "Not sent. Check the internet and try again.";
+  }
+  busy(false);
+};
+</script>
+</body>
+</html>

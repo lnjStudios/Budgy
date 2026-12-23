@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Budgy</title>
+  <link rel="icon" type="image/svg+xml" href="/logo.svg">
+  <script>
+    // Apply a saved theme before first paint so the page never flashes the wrong one.
+    try {
+      const saved = localStorage.getItem("budgy-theme");
+      if (saved) document.documentElement.dataset.theme = saved;
+    } catch {}
+  </script>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#home" aria-label="Budgy home">
+      <span class="brand-mark" aria-hidden="true"></span>Budgy
+    </a>
+    <span id="demo-badge" class="demo-badge" hidden>Demo</span>
+    <div class="top-tools">
+      <label class="who">
+        <span class="visually-hidden">Show money for</span>
+        <select id="who" class="input select"></select>
+      </label>
+      <button type="button" id="add-btn" class="fab" aria-label="Add an entry"><span>Add entry</span></button>
+      <a id="prefs-btn" class="icon-btn" href="#prefs" aria-label="Preferences"></a>
+    </div>
+  </header>
+
+  <nav id="nav" class="nav" aria-label="Sections"></nav>
+
+  <main id="view" tabindex="-1"></main>
+
+  <dialog id="sheet" class="sheet" aria-labelledby="sheet-title"></dialog>
+  <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>

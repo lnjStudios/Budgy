@@ -1,0 +1,405 @@
+"""The payment form for a person's phone: one HTML page (phone_form.html) filled with their own
+accounts, categories and usual day, to paste into the Web View of a MacroDroid Custom Scene
+(docs/phone-popup.md). The page reads the bank's alert, asks what it was, and posts to the
+household's Telegram group by itself; voice.py reads that like any note.
+
+The bot's token (connections "bot") goes into the copied page's bot-token line: the one route that
+hands a secret out, because the phone needs it. The preview never carries it, so it sends nothing.
+
+Updating over Wi-Fi: while Budgy runs, a second port (LINK_PORT, every address) serves only these
+pages, each person's behind a secret link (`link`, kept with the secrets). The phone's "Budgy update"
+macro fetches it into a MacroDroid variable, and the scene holds SCENE_LOADER, pasted once, which
+shows whatever was fetched last. The app itself stays on 127.0.0.1.
+
+Pushing: Budgy calls the phone's own MacroDroid HTTP server (`PUSH`), which runs the same Budgy
+update macro the QR runs. It carries no link: the macro fetches with the one it saved from its own
+QR, so a push that reaches the wrong phone (two phones whose addresses the router swapped) only
+refreshes that phone's own form. Where the phone is: a name or address typed in Prefs (`set_address`: one the router
+or Tailscale resolves), else the address it last fetched its form from (`pulled` notes it), so a
+phone whose address the router changes is found again after its next fetch. `push` gives the phone PUSH_TIMEOUT to answer and
+PULL_WAIT for its macro to fetch, then gives up. The server pushes once as it starts, only to phones
+whose form changed since the last one they picked up (`push_changed`); Prefs has Send to phone.
+
+Set up MacroDroid: the owner's own MacroDroid export, kept as data/<db>-content/Budgy.mdr, handed out
+(the scene loader in it refreshed) as a download here or, by its own secret link on that port, to a
+phone scanning its QR.
+"""
+
+import base64
+import hmac
+import json
+import re
+import hashlib
+import ipaddress
+import secrets
+import socket
+import textwrap
+import threading
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import quote
+
+from . import connections, db, ledger, telegram, usual
+from .db import ValidationError
+
+TEMPLATE = Path(__file__).with_name("phone_form.html")
+LOGO = Path(__file__).parent / "static" / "logo.svg"
+SCRIPT = re.compile(r"<script>(.*)</script>", re.S)
+TOKEN_SLOT = 'content="PASTE-THE-BOT-TOKEN-HERE"'
+TOKEN = re.compile(r"\d{5,}:[\w-]{30,}")   # a bot token: nothing in it MacroDroid or HTML would read
+# MacroDroid rewrites the text it is given (variables in braces or brackets, perhaps \n), so the
+# script travels as base64, which has nothing to rewrite, and this runs it. A fault is shown.
+LOADER = """<script type="text/plain" id="code">
+%s
+</script>
+<script>
+try {
+  const bytes = Uint8Array.from(atob(document.getElementById("code").textContent), (c) => c.charCodeAt(0));
+  new Function(new TextDecoder().decode(bytes))();
+} catch (err) {
+  document.getElementById("title").textContent = "The form did not start: " + err.message;
+}
+</script>"""
+
+
+LINK_PORT = 8767
+CONTENT = "-content"    # data/<db>-content: the owner's dev files; Budgy.mdr in it is the MacroDroid setup
+MDR_NAME = "Budgy.mdr"
+SCENE = "Budgy form"
+SCENE_COLOR = 0xFF22262E - (1 << 32)   # the page's --bg as Android's signed ARGB: the status bar MacroDroid paints over the page
+LINKS = "phone_links"   # in the secrets file: person id -> the key in their update link
+MARK = "BUDGY:"         # starts every page the link sends, so the macro keeps only a good fetch
+# Scanned on the phone, the sync QR opens this on MacroDroid's own HTTP server (as Budgy-Terminator's
+# budgy-close does), handing the Budgy update macro the person's update link.
+SYNC = "http://localhost:8080/budgy-update?link="
+# What the macro should accept as a link: only a home-network address on LINK_PORT, so a web page that
+# calls the phone's localhost cannot point the scene at a page of its own.
+SAFE_LINK = r"^http://(192\.168|10|172\.(1[6-9]|2\d|3[01]))(\.\d{1,3}){2,3}:%d/phone/[\w-]+$"
+# Pasted once into the scene. MacroDroid fills in the two variables; the page arrives as base64, so
+# there is nothing in it for MacroDroid to rewrite. A brace is never written out in the script.
+SCENE_LOADER = """<!doctype html>
+<!-- Budgy's scene loader, made in Prefs > Automation > Automate Phone. Paste it into the form scene's Web View
+     once: it shows the form the Budgy update macro last fetched into budgy_page, with the bank's alert. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>body { margin: 0; background: #22262e; color: #eef1f5; font: 17px/1.4 system-ui, sans-serif; }
+p { padding: 60px 26px; text-align: center; }</style>
+</head>
+<body>
+<textarea id="page" hidden>{v=budgy_page}</textarea><textarea id="alert" hidden>{v=alert}</textarea>
+<p id="say"></p>
+<script>
+(() => {
+  const brace = String.fromCharCode(123);
+  const page = document.getElementById("page").value.trim();
+  if (!page.startsWith("%s")) {
+    document.getElementById("say").textContent = !page || page.startsWith(brace)
+      ? "No form yet. Run the Budgy update macro while Budgy runs on the laptop." : page;
+    return;
+  }
+  const bytes = Uint8Array.from(atob(page.slice(%d)), (c) => c.charCodeAt(0));
+  const quiet = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const html = new TextDecoder().decode(bytes).replace(brace + "v=alert}", quiet(document.getElementById("alert").value));
+  // Once the loader is parsed, open() starts the document afresh with the form.
+  addEventListener("DOMContentLoaded", () => { document.open(); document.write(html); document.close(); });
+})();
+</script>
+</body>
+</html>
+""" % (MARK, len(MARK))
+
+
+def details(conn, person_id):
+    """What the page is built from."""
+    person = next((p for p in db.people(conn) if p["id"] == person_id), None)
+    if not person:
+        raise ValidationError("Choose whose phone the form is for.")
+    accounts = [a for a in ledger.accounts(conn) if a["person_id"] == person_id]
+    if not accounts:
+        raise ValidationError(f"{person['name']} has no account yet. Add one in Plan first.")
+    chat = connections.get("telegram", "chat_id") if telegram.logged_in() else None
+    if chat in (None, "me"):
+        raise ValidationError("The phone posts through a bot, which needs a group. Pick a group in Telegram, just above.")
+    items = usual.listing(conn, person_id)
+    default = next((a["name"] for a in accounts if a["id"] == person["default_account_id"]), accounts[0]["name"])
+    return {
+        "name": person["name"], "chat": str(chat), "account": default,
+        "accounts": [a["name"] for a in accounts],
+        # In the order set in Prefs > Categories, as every form offers them.
+        "kinds": [c["name"] for c in ledger.categories(conn, person_id) if c["kind"] == "expense" and not c["fixed"]],
+        # Picking a category takes its usual amount and account.
+        "usual": [{"label": u["label"], "kind": u["category"], "amount": u["amount_paise"] / 100, "account": u["account"], "days": u["days"]}
+                  for u in items],
+        # Suggestions, baked in (the phone cannot ask Budgy): their tags, most used first, and
+        # names money was lent to or borrowed from, latest first.
+        "tags": [t["name"] for t in sorted(ledger.lists(conn, person_id)["tags"], key=lambda t: -t["entries"])],
+        "people": ledger.debt_people(conn),
+        "open": _open(conn, person_id),
+    }
+
+
+def _open(conn, person_id):
+    """What is still open with each person on the person's own accounts, as of this sync, for
+    Got back / Paid back: {"lent": [{name, left}], "borrowed": [...]}, oldest first. Review checks
+    the pay-back against what is open when it arrives."""
+    out = {"lent": {}, "borrowed": {}}
+    for d in ledger.debts(conn, person_id):
+        pool = out[d["kind"]].setdefault(d["person"].casefold(), {"name": d["person"], "left": 0})
+        pool["left"] += d["left_paise"] / 100
+    return {kind: list(pools.values()) for kind, pools in out.items()}
+
+
+def form(conn, person_id, copy=False):
+    """The page for one person's phone; `copy` puts the saved bot token in it (the preview goes without)."""
+    data = json.dumps(details(conn, person_id), ensure_ascii=False)
+    page = TEMPLATE.read_text(encoding="utf-8").replace("<!--LOGO-->", LOGO.read_text(encoding="utf-8").strip())
+    token = connections.get("bot", "token") if copy else None
+    if token:
+        if not TOKEN.fullmatch(token):
+            raise ValidationError("The saved bot token does not look like one from BotFather. Change it under Automate Phone.")
+        page = page.replace(TOKEN_SLOT, f'content="{token}"')
+
+    def packed(m):
+        code = base64.b64encode(m[1].replace('"DETAILS"', data).encode()).decode()
+        return LOADER % "\n".join(textwrap.wrap(code, 100))
+    return {"html": SCRIPT.sub(packed, page), "token": bool(token)}
+
+
+def _key(person_id, make=True):
+    keys = connections.get(LINKS, "keys") or {}
+    if str(person_id) not in keys and make:
+        keys[str(person_id)] = secrets.token_urlsafe(24)
+        connections.put(LINKS, keys=keys)
+    return keys.get(str(person_id))
+
+
+def lan_address():
+    """This computer's address on the Wi-Fi: the one a route out would leave from (nothing is sent)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))
+            address = s.getsockname()[0]
+    except OSError:
+        address = None
+    if not address or address.startswith("127."):
+        raise ValidationError("This computer is not on a network, so a phone cannot reach it.")
+    return address
+
+
+def link(conn, person_id):
+    """The address the person's Budgy update macro fetches. Checks the form can be made first."""
+    details(conn, person_id)
+    return {"url": f"http://{lan_address()}:{LINK_PORT}/phone/{_key(person_id)}"}
+
+
+def pulled(conn, key, seen=None):
+    """What the update link sends: MARK and the copied page as base64. None for a key nobody has.
+    `seen`: the address the phone asked from, kept as where to reach it next time."""
+    keys = connections.get(LINKS, "keys") or {}
+    person = next((int(p) for p, k in keys.items() if hmac.compare_digest(k, key)), None)
+    if person is None:
+        return None
+    page = form(conn, person, copy=True)["html"]
+    if seen and _home(seen):
+        _meta(conn, f"phone.seen.{person}", seen)
+    _picked_up(conn, person, page)
+    return MARK + base64.b64encode(page.encode()).decode()
+
+
+# ---------- pushing to the phone ----------
+
+PUSH = "http://%s/budgy-update"   # MacroDroid's HTTP Server Request trigger, identifier budgy-update
+PHONE_PORT = 8080                 # MacroDroid's own default
+PUSH_TIMEOUT = 5                  # seconds for the phone to answer at all
+PULL_WAIT = 30                    # then for its macro to fetch the form
+SCAN_WAIT = 90                    # Sync to phone's sheet: long enough to scan its QR instead
+# What may be typed: an address or a name (pixel-7.lan, a Tailscale name), a port after it if not 8080.
+ADDRESS = re.compile(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(:\d{2,5})?")
+TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
+
+
+def _home(ip):
+    """A phone is only ever reached at home: a private Wi-Fi address, or one on your Tailscale network."""
+    try:
+        ip = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return ip.version == 4 and not ip.is_loopback and not ip.is_link_local and (ip.is_private or ip in TAILSCALE)
+_fetched = {}                     # person id -> set when their phone fetches its form
+_fetched_lock = threading.Lock()
+
+
+def _event(person_id):
+    with _fetched_lock:
+        return _fetched.setdefault(person_id, threading.Event())
+
+
+def _meta(conn, key, value=None):
+    if value is None:
+        row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row and row["value"]
+    with conn:
+        conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", (key, value))
+
+
+def _digest(page):
+    return hashlib.sha256(page.encode()).hexdigest()
+
+
+def _picked_up(conn, person_id, page):
+    """The phone fetched its form: remember what it has now, and wake a push waiting for it."""
+    _meta(conn, f"phone.has.{person_id}", _digest(page))
+    _event(person_id).set()
+
+
+def set_address(conn, person_id, data):
+    """Where to reach the phone when the address it last fetched from is not enough: an address or a
+    name your router or Tailscale resolves, port optional. Empty: the last-seen address only."""
+    db.clean_ref(conn, "people", person_id, "Choose whose phone it is.")
+    address = str(db.as_object(data).get("address") or "").strip().removeprefix("http://").rstrip("/")
+    if address and not ADDRESS.fullmatch(address):
+        raise ValidationError("Type the phone's name or address, like pixel-7.lan or 192.168.1.23, nothing else.")
+    host = address.rsplit(":", 1)[0]
+    if address and re.fullmatch(r"[\d.]+", host) and not _home(host):
+        raise ValidationError("That is not an address on your Wi-Fi or Tailscale.")
+    _meta(conn, f"phone.address.{person_id}", address)
+    return {"person_id": person_id, "address": address}
+
+
+def phones(conn):
+    """Where each person's phone is reached and how the last push went: {person id: {address (typed),
+    seen (where it last fetched from), last}}."""
+    out = {}
+    for p in db.people(conn):
+        last = _meta(conn, f"phone.pushed.{p['id']}")
+        out[p["id"]] = {"address": _meta(conn, f"phone.address.{p['id']}") or "", "seen": _meta(conn, f"phone.seen.{p['id']}") or "",
+                        "last": json.loads(last) if last else None}
+    return out
+
+
+def _reach(target):
+    """host:port for a typed name or address, or a seen one, if it is at home; else None."""
+    host, _, port = target.partition(":")
+    try:
+        ips = {a[4][0] for a in socket.getaddrinfo(host, None, socket.AF_INET)}
+    except OSError:
+        return None
+    ip = next((i for i in sorted(ips) if _home(i)), None)
+    return ip and f"{ip}:{port or PHONE_PORT}"
+
+
+def _call(url, timeout):
+    with urllib.request.urlopen(url, timeout=timeout) as answer:   # noqa: S310 (a home-Wi-Fi address only)
+        answer.read(1000)
+
+
+def push(conn, person_id, fetch=None, wait=PULL_WAIT, scan=False):
+    """Ask the person's phone to fetch its form now: the typed name or address first, then where it
+    last fetched from. {ok, said}: ok once the phone fetched it. `scan`: Sync to phone's sheet, whose
+    QR may be scanned instead, so a phone not seen yet or not answering is waited for all the same."""
+    p = phones(conn).get(person_id) or {}
+    targets = list(dict.fromkeys(t for t in (p.get("address"), p.get("seen")) if t))
+    if not targets and not scan:
+        raise ValidationError("Budgy has not seen this phone yet: scan Sync to phone on it once, or type its name or address.")
+    details(conn, person_id)              # the form can be made at all
+    fetched = _event(person_id)
+    fetched.clear()
+    answered = False
+    for target in targets:
+        host = _reach(target)
+        if not host:
+            continue
+        try:
+            (fetch or _call)(PUSH % host, PUSH_TIMEOUT)
+        except OSError:
+            continue
+        answered = True
+        break
+    if not answered and not scan:
+        ok, said = False, "The phone did not answer: is it on this Wi-Fi (or Tailscale) with MacroDroid running?"
+    elif not answered:
+        ok = fetched.wait(wait)
+        said = "Phone form updated" if ok else ("Not scanned, and the phone did not answer: is it on this Wi-Fi with MacroDroid running?"
+                                               if targets else "Not scanned yet.")
+    else:
+        ok = fetched.wait(wait)
+        said = "Phone form updated" if ok else ("The phone answered but did not fetch its form: check its Budgy update "
+                                               "macro, or scan Sync to phone once more.")
+    _meta(conn, f"phone.pushed.{person_id}", json.dumps({"at": datetime.now().isoformat(timespec="minutes"), "ok": ok, "said": said}))
+    return {"ok": ok, "said": said}
+
+
+def push_changed(conn, fetch=None, wait=PULL_WAIT):
+    """Push to every phone Budgy can reach whose form differs from the one it last fetched. {person id: result}."""
+    out = {}
+    for person_id, p in phones(conn).items():
+        if not (p["address"] or p["seen"]):
+            continue
+        try:
+            page = form(conn, person_id, copy=True)["html"]
+        except ValidationError:
+            continue
+        if _meta(conn, f"phone.has.{person_id}") != _digest(page):
+            out[person_id] = push(conn, person_id, fetch=fetch, wait=wait)
+    return out
+
+
+def sync(conn, person_id):
+    """The QR Prefs shows for a phone to scan: the update link, carried to the Budgy update macro."""
+    url = link(conn, person_id)["url"]
+    scan = SYNC + quote(url, safe="")
+    return {"url": url, "scan": scan, "safe": SAFE_LINK % LINK_PORT,
+            "svg": _qr(scan)}
+
+
+def _qr(text):
+    import segno
+    return segno.make_qr(text, error="m").svg_inline(border=3, dark="#000", light="#fff", omitsize=True)
+
+
+def mdr_file():
+    """The MacroDroid export kept as data/<db>-content/Budgy.mdr."""
+    path = db.sibling_path(CONTENT) / MDR_NAME
+    if not path.is_file():
+        raise ValidationError(f"Put your MacroDroid export in data/{path.parent.name} as {MDR_NAME} first.")
+    return path
+
+
+def mdr():
+    """That export, its form scene holding today's SCENE_LOADER in the page's colour, as the bytes to download."""
+    source = mdr_file()
+    try:
+        data = json.loads(source.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ValidationError(f"{source.name} is not a MacroDroid export Budgy can read.")
+    for scene in data.get("sharedScenes") or []:
+        description = scene.get("sceneDescription") or {}
+        config = description.get("sceneConfig") or {}
+        if config.get("name") != SCENE:
+            continue
+        config["backgroundColor"] = SCENE_COLOR
+        for item in (description.get("itemList") or {}).get("items") or []:
+            web = item.get("sceneWebViewConfig")
+            if web and web.get("contentType") == "HTML":
+                web["url"] = SCENE_LOADER
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def mdr_sync(conn):
+    """For the Set up MacroDroid sheet: a QR of the export's download link."""
+    mdr_file()
+    key = connections.get(LINKS, "mdr")
+    if not key:
+        key = secrets.token_urlsafe(24)
+        connections.put(LINKS, mdr=key)
+    url = f"http://{lan_address()}:{LINK_PORT}/mdr/{key}/{MDR_NAME}"
+    return {"url": url, "svg": _qr(url)}
+
+
+def pulled_mdr(key):
+    """The export for the link's key; None for any other key."""
+    mine = connections.get(LINKS, "mdr")
+    return mdr() if mine and hmac.compare_digest(mine, key) else None

@@ -1,0 +1,26 @@
+{
+  "type": "OBJECT",
+  "properties": {
+    "transcript": {"type": "STRING"},
+    "spends": {
+      "type": "ARRAY",
+      "items": {
+        "type": "OBJECT",
+        "properties": {
+          "kind": {"type": "STRING", "enum": ["expense", "income", "transfer", "lent", "repaid", "borrowed", "returned"]},
+          "amount": {"type": "NUMBER"},
+          "account": {"type": "STRING"},
+          "to_account": {"type": "STRING"},
+          "category": {"type": "STRING"},
+          "person": {"type": "STRING"},
+          "note": {"type": "STRING"},
+          "tags": {"type": "ARRAY", "items": {"type": "STRING"}},
+          "days_ago": {"type": "INTEGER"},
+          "confidence": {"type": "NUMBER"}
+        },
+        "required": ["kind", "amount", "confidence"]
+      }
+    }
+  },
+  "required": ["spends"]
+}

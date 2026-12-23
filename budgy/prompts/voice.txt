@@ -1,0 +1,51 @@
+# Prompt for one Telegram note (voice note, text, or a bill's photo / PDF). Lines starting with # are not sent.
+# Keep it short: every line is sent with every note.
+#
+# A line starting with [name] is sent only when it applies (the [name] itself is not sent):
+#   [voice] [text] [bill]  the kind of note       [caption]  a bill came with a caption
+#   [phone]    sent by a phone's payment popup, not typed
+#   [linked]   the sender is linked to a person    [unlinked] they are not (whole household offered)
+#   [others]   the household's other accounts      [debtors]  people lent to / borrowed from before
+#   [tags]     tags in use                         [past]     how past entries were filed
+#   [usual]    a voice note, or a text saying "usual", and a usual day is set
+#
+# Filled in by voice.prompt():
+#   {text} the message (or a bill's caption)   {bill_type} photo / PDF   {sent} e.g. Tue 01 Dec 2026 23:57
+#   {name} the sender   {own} their accounts   {others} other accounts   {accounts} everyone's accounts
+#   {expense_categories} {income_categories} {tags} {debtors}  comma-separated
+#   {past}  one line per category: "- Tiffin: tea #snacks; Samosa; ..."  (latest first, sender's own first; voice.PROMPT_PAST of them)
+#   {usual} one "- label: category, ₹amount, from account" line each
+# The answer's shape is in voice.schema.json; keep the field names here in step with it.
+[voice]Turn this voice note about money into entries for an Indian household's money tracker (rupees).
+[text]Turn this message about money into entries for an Indian household's money tracker (rupees):
+[text]"""{text}"""
+[phone]A phone's payment popup sent it: the payer, then labelled lines (or: person | amount | account or bank | paid to | what for). One spend, of that amount (Budgy reads its Tags and Share lines itself); days_ago from its date, if given. Use its Account as it is (Note also says what it was when Category is empty). Category (or "what for") decides category and note; when it is empty, go by "paid to", and unless recent entries show it, confidence below 0.5.
+[bill]Turn this {bill_type} of a bill or receipt into an entry for an Indian household's money tracker (rupees).
+[caption]Caption: "{text}"
+Sent {sent}.
+[linked]From {name}. Their accounts: {own}.
+[others]Other accounts, only when named: {others}.
+[unlinked]Accounts: {accounts}.
+Spending categories: {expense_categories}. Income categories: {income_categories}.
+[tags]Tags in use: {tags}.
+[debtors]People lent to or borrowed from before: {debtors}.
+[past]Recent entries (category: note #tags):
+[past]{past}
+[usual]"Usual" or "usual day" means one spend per line below, with any amount said instead:
+[usual]{usual}
+
+Rules. Use the names above exactly.
+- One spend per amount: "biriyani 150 panipuri 50" is two.
+- account: only when named, else empty.
+- category: always one. Follow recent entries; else the closest. Food with no meal named: Lunch 11:00-16:00, Dinner after 19:00, else Tiffin (breakfast, snacks, tea). Other only if nothing fits.
+- tags: tags in use that fit, as recent entries carry them, plus any the note names.
+- note: 1-4 English words for the thing ("Biryani", "Rapido bike").
+- kind: expense, income, or transfer between the accounts above (account from, to_account to; ATM: bank to Cash; UPI Lite or wallet top-up: bank to it).
+- Someone outside the household: name in person, no category. lent: given to them; repaid: they paid back; borrowed: they gave; returned: paid them back. A shared bill: expense for your share + lent for theirs. Money with a person is never a transfer.
+  e.g. "lunch 300 split with Rahul": expense 150 + lent 150 Rahul. "Riya paid my dinner 180": borrowed 180 Riya + expense 180. "Rahul returned 120", "wapas diye", "ferot dilo": repaid. "returned 100 to Riya", "lauta diya", "ferot dilam": returned.
+- days_ago: 0 unless said ("yesterday" 1); a heading like "Yesterday" covers the lines under it.
+- confidence 0-1: how sure of amount and category.
+[bill]- One expense for the total paid (after discounts, with taxes), unless the caption says otherwise. note: the shop. days_ago from the bill's date if within a month.
+[bill]- transcript: shop, date and total as printed, one line.
+[voice]- transcript: word for word, in the language spoken (often Hindi, Bengali, English mixed).
+- Nothing to log: no spends.

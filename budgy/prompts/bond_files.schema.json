@@ -1,0 +1,39 @@
+{
+  "type": "object",
+  "properties": {
+    "bonds": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {"type": "string", "description": "Issuer, as the platform names the bond"},
+          "isin": {"type": "string", "nullable": true},
+          "platform": {"type": "string", "nullable": true},
+          "units": {"type": "integer", "nullable": true},
+          "face_value": {"type": "number", "nullable": true, "description": "Rupees per unit, as bought"},
+          "invested": {"type": "number", "nullable": true, "description": "Rupees paid in all"},
+          "bought": {"type": "string", "nullable": true, "description": "YYYY-MM-DD"},
+          "coupon": {"type": "number", "nullable": true, "description": "% a year on face value"},
+          "coupon_worked_out": {"type": "boolean", "description": "true when not stated but worked out from payouts"},
+          "months": {"type": "integer", "nullable": true, "description": "Months between interest payouts"},
+          "first_payout": {"type": "string", "nullable": true, "description": "YYYY-MM-DD"},
+          "period_start": {"type": "string", "nullable": true, "description": "YYYY-MM-DD"},
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {"day": {"type": "string"}, "percent": {"type": "number"}},
+              "required": ["day", "percent"]
+            }
+          },
+          "tds": {"type": "number", "nullable": true},
+          "yield": {"type": "number", "nullable": true},
+          "notes": {"type": "string", "nullable": true}
+        },
+        "required": ["name", "parts", "coupon_worked_out"]
+      }
+    },
+    "warnings": {"type": "array", "items": {"type": "string"}}
+  },
+  "required": ["bonds", "warnings"]
+}

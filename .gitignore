@@ -1,0 +1,51 @@
+# Real financial data: databases, secrets, Telegram session, voice notes, documents.
+data/
+
+# Personal statements and scratch files kept around while working.
+temp/
+*.xlsx
+*.pdf
+*.csv
+
+# Anything that may hold a key or a login, wherever it lands.
+.env
+.env.*
+*.secrets.json
+*.session
+*.session-journal
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Backups and phone exports, if one is ever saved outside data/.
+*.zip
+*.mdr
+*.mdr.*
+*.ogg
+
+# Logs from running the server by hand.
+*.log
+
+# Python and uv.
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Editors and OS.
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+
+# Claude Code's personal settings (the shared .claude/settings.json is fine to commit).
+.claude/settings.local.json

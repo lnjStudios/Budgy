@@ -1,0 +1,38 @@
+# Prompt for the bond form's "Fill from files" (sent to Gemini with the files). Lines starting with # are not sent.
+# Filled in by bonds.prompt():
+#   {today}   YYYY-MM-DD
+#   {places}  comma-separated platform (place) names already used, or "none"
+# The answer's shape is in bond_files.schema.json; keep the field names here in step with it.
+These files are about bonds (NCDs) an Indian investor holds: a platform's reports of
+what was bought and what was repaid, a pricing or cash-flow sheet, a bond's information
+memorandum or term sheet, or screenshots of upcoming repayments. Today is {today}.
+Platforms already used: {places}.
+
+Return every bond that still has principal out (skip ones repaid in full), with its terms as
+the files show them. A field the files neither state nor let you work out is null; never guess.
+
+- name: the issuer as the platform writes it. isin: 12 characters, if shown.
+- units: how many units the investor holds. face_value: rupees per unit when bought
+  (total face value / units). invested: rupees paid in all for those units. bought: date of investment.
+  Take units, invested and bought only from a record of what this investor bought (an investment
+  report, a contract note). A pricing or calculator sheet's quantity, trade date and price are
+  sample inputs, not the investor's purchase: without such a record leave these three null.
+- coupon: the bond's interest rate, % a year on face value. It is NOT the XIRR, YTM or yield a
+  platform shows (those go in yield). If no file states it but payouts are listed, work it out
+  from a payout of a normal full period: coupon = interest before TDS x 365 x 100 / (days in
+  that period x face value still out), round to 2 decimals, and set coupon_worked_out true.
+- months: months between interest payouts (monthly 1, quarterly 3, half-yearly 6, every 9 months 9, yearly 12).
+- first_payout: the first scheduled interest date that paid (or will pay) this investor. A payout
+  goes to whoever holds the bond on its record date (a schedule may list it; often about 15 days
+  before the due date): bought after a payout's record date, that payout went to the seller and the
+  first one is the next. A repayment report's first payout for the bond settles it. period_start: the day that payout's interest is counted from: the previous scheduled
+  interest date, or the issue / allotment date for a bond's first period. Use scheduled due
+  dates from a schedule when one is given; dates money was credited can be a day or three off.
+- parts: when principal comes back, each as a scheduled date and % of the original face value
+  per unit; together 100. Repaid all at maturity is one part: the maturity date, 100.
+- tds: % of interest held back as TDS (often 10; 0 if the files show none for that bond).
+- yield: the XIRR / YTM / yield % the platform shows, if any.
+- notes: anything unusual about this bond, in a few words.
+- warnings: anything you were unsure of or worked out rather than read, one short line each,
+  naming the bond.
+Numbers in a column of dates (like 45943) are Excel serial dates: days after 1899-12-30.

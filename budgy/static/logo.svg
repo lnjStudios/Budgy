@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- A lowercase b that is also a budgie: the stem is its head and back, the bowl its belly, with a coin in it. -->
+  <rect width="64" height="64" rx="19" fill="#0e8f80"/>
+  <path d="M33 11.500c7-.3 12 3 12 8.500 0 2.200-.8 4-2.200 5.200-1.600-2-4-2.700-9.800-2.700z" fill="#ffc53d"/>
+  <path d="M16 19.500a10.500 10.500 0 0 1 21 0v5.530A16 16 0 1 1 36 57H20a4 4 0 0 1-4-4z" fill="#fff"/>
+  <circle cx="27.500" cy="19" r="3.200" fill="#0b3b36"/>
+  <circle cx="36.500" cy="41" r="8" fill="#ffc53d"/>
+</svg>

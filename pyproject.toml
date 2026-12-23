@@ -1,0 +1,27 @@
+[project]
+name = "budgy"
+version = "0.2.0"
+description = "Self-hosted expense tracker and budget for Indian households: log by voice, match your bank statement, track net worth"
+keywords = ["expense-tracker", "budget", "personal-finance", "self-hosted", "net-worth", "india", "upi", "telegram", "zerodha"]
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = [
+    "casparser>=1.4.1",
+    "pypdfium2>=5",
+    "pyzipper>=0.4.0",
+    "segno>=1.6.6",
+    "telethon>=1.45.0",
+]
+
+[project.scripts]
+budgy = "budgy.__main__:main"
+
+[build-system]
+requires = ["uv_build>=0.12,<0.13"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""
+
