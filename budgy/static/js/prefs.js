@@ -1,5 +1,5 @@
 // Prefs, by area: each tab holds that area's settings, lists and outside connections together.
-// General (household-wide: theme, people, how long logs stay, backup), Categories (two sub tabs:
+// General (household-wide: theme, people, how long logs stay, backup, import / export), Categories (two sub tabs:
 // Spending's categories, tags and accounts; Wealth's settings, brokers, places and holding types),
 // Automation (the voice-note chat and the models that read notes; Automate Phone), Reminders.
 // (Documents are in Spend > Review.)
@@ -129,21 +129,30 @@ const THINGS = { accounts: ["account", "accounts"], incomes: ["income", "incomes
   reminders: ["reminder", "reminders"], documents: ["document", "documents"] };
 const ownsText = (owns) => Object.entries(owns).map(([t, n]) => uses(n, ...THINGS[t])).join(", ");
 
+// The only place a person is added. Adding starts a new person, or imports one from another Budgy's export file (importChoice when the file
+// holds several people). Removing opens removeSheet, which hands their things over or deletes them.
 function personSheet(p, senders = []) {
   const others = p ? state.meta.people.filter((x) => x.id !== p.id) : state.meta.people;
   const linkedTo = (key) => others.find((x) => x.telegram === key)?.name;
   const own = p ? state.meta.accounts.filter((a) => a.person_id === p.id) : [];
-  const sheet = openSheet({
+  const fresh = (v) => !!p || v.from !== "file";
+  openSheet({
     title: p ? `Edit ${p.name}` : "Add a person",
     submitLabel: p ? "Save" : "Add",
-    values: p ? { name: p.name, telegram: p.telegram ?? "", default_account_id: String(p.default_account_id ?? ""),
-      into: String(others[0]?.id ?? "") } : { telegram: "" },
+    values: p ? { name: p.name, telegram: p.telegram ?? "", default_account_id: String(p.default_account_id ?? "") }
+      : { from: "new", telegram: "" },
     fields: [
+      !p && { name: "from", label: "Start", type: "seg", options: [{ value: "new", label: "Someone new" }, { value: "file", label: "Import from another Budgy" }],
+        hint: (v) => (fresh(v) ? null : "From the .zip that Export made, on another laptop's Budgy or this one (someone removed earlier). A backup works too") },
       { name: "name", label: "Name", placeholder: "A family member", maxlength: 40, autofocus: true,
-        hint: p ? null : "They get their own income, commitments, accounts, holdings and goals" },
+        hint: p ? null : (v) => (fresh(v) ? "They get their own income, commitments, accounts, holdings and goals"
+          : "Empty: the name in the file. They come back with everything of theirs it holds") },
+      !p && { name: "file", label: "Export file", type: "file", accept: ".zip,application/zip", show: (v) => !fresh(v) },
+      !p && { name: "password", label: "Its password", type: "password", maxlength: 200, show: (v) => !fresh(v),
+        hint: "The one typed when they were exported. For a backup, its recovery key" },
       // Who they are in the voice chat (everyone who has written there, so no typing their name):
       // their notes are read against their accounts and usual day.
-      senders.length && { name: "telegram", label: "Who they are in the Telegram chat", type: "select",
+      senders.length && { name: "telegram", label: "Who they are in the Telegram chat", type: "select", show: fresh,
         options: [{ value: "", label: "Not linked" }, ...senders.map((x) =>
           ({ value: x.key, label: linkedTo(x.key) ? `${x.name} (now ${linkedTo(x.key)})` : x.name }))],
         hint: "Notes they send are read against their own accounts and usual day." },
@@ -151,14 +160,13 @@ function personSheet(p, senders = []) {
         options: [{ value: "", label: own.length === 1 ? `None (${own[0].name}, their only one, is used)` : "None" },
           ...own.map((a) => ({ value: String(a.id), label: a.name }))],
         hint: "Picked first when they pay in an entry form, and used for their voice notes that name no account (marked so you can check it)." },
-      // Only used when removing: nothing is deleted, it all changes hands.
-      p && others.length && { name: "into", label: "If removed, hand their things to", type: "select",
-        options: others.map((x) => ({ value: String(x.id), label: x.name })),
-        hint: Object.keys(p.owns).length
-          ? `${ownsText(p.owns)} move over, with every entry logged in those accounts.`
-          : "They own nothing yet, so nothing moves." },
     ].filter(Boolean),
     async onSubmit(v) {
+      if (!fresh(v)) {
+        const opened = await openFile(v);
+        if (opened.info.people.length > 1) return void setTimeout(() => importChoice(opened, { addOnly: true, name: v.name }));
+        return bringIn(opened, opened.info.people[0].id, v.name);
+      }
       const body = { name: v.name };
       if (senders.length) body.telegram = v.telegram;
       if (own.length) body.default_account_id = v.default_account_id;
@@ -166,13 +174,40 @@ function personSheet(p, senders = []) {
       await state.refresh();
       toast(p ? "Saved" : `${person.name} added`);
     },
-    onDelete: p && others.length && (async () => {
-      const { into } = sheet.values();
-      await api("POST", `/api/people/${p.id}/remove`, { into });
-      await state.refresh();
-      toast(`${p.name} removed, their things are now ${others.find((x) => String(x.id) === into).name}'s`);
-    }),
+    onDelete: p && others.length && (() => void setTimeout(() => removeSheet(p))),
+    confirmDelete: false,
     deleteLabel: `Remove ${p?.name}`,
+  });
+}
+
+// Their things change hands or go with them; either way an export can be saved first, so they
+// can be brought back later (People > Add, from an export file).
+function removeSheet(p) {
+  const others = state.meta.people.filter((x) => x.id !== p.id);
+  const owns = Object.keys(p.owns).length ? ownsText(p.owns) : "";
+  openSheet({
+    title: `Remove ${p.name}?`,
+    submitLabel: `Remove ${p.name}`,
+    values: { things: "hand", into: String(others[0].id), export: owns ? "1" : "" },
+    fields: [
+      { name: "things", label: "Their things", type: "seg",
+        options: [{ value: "hand", label: "Hand them to someone" }, { value: "delete", label: "Delete them" }],
+        hint: (v) => (!owns ? "They own nothing yet." : v.things === "delete"
+          ? `${owns} are deleted for good, with every entry in those accounts. Money moved between them and someone else's accounts stays in that account's balance.`
+          : `${owns} move over, with every entry logged in those accounts. Nothing is deleted.`) },
+      { name: "into", label: "Hand them to", type: "select", options: others.map((x) => ({ value: String(x.id), label: x.name })),
+        show: (v) => v.things === "hand" },
+      { name: "export", label: `Export ${p.name} first`, type: "seg", options: [{ value: "1", label: "Yes" }, { value: "", label: "No" }],
+        hint: (v) => (v.export ? `Downloaded before anything changes, to bring ${p.name} back later from People > Add` : null) },
+      ...passwordFields((v) => !!v.export),
+    ],
+    async onSubmit(v) {
+      const saved = v.export ? await downloadExport(p.id, checkedPassword(v)) : null;
+      const r = await api("POST", `/api/people/${p.id}/remove`, { things: v.things, into: v.into });
+      await state.refresh();
+      const went = r.into ? `their things are now ${others.find((x) => x.id === r.into)?.name}'s` : "with their things";
+      toast(`${p.name} removed, ${went}${saved ? `. Saved ${saved}: keep its password` : ""}`);
+    },
   });
 }
 
@@ -1000,54 +1035,164 @@ function phoneCard(bot) {
     panel);
 }
 
-// ---------- backup ----------
+// ---------- export and import ----------
 
-// The password is typed twice: a typo in it would lock the backup for good.
-function backupSheet() {
+// The password is the owner's own: Budgy never keeps it, so it is typed twice, with a nudge on
+// what makes one they will still remember.
+const PASSWORD_HINT = "At least 8 characters you will remember: a pet's name with a date works, like Bholu14Feb2019. Budgy does not keep it and nobody can reset it";
+const passwordFields = (show) => [
+  { name: "password", label: "Password", type: "password", maxlength: 200, hint: PASSWORD_HINT, show },
+  { name: "again", label: "Password again", type: "password", maxlength: 200, show },
+];
+function checkedPassword(v) {
+  if (v.password !== v.again) throw new Error("The two passwords are not the same.");
+  return v.password;
+}
+
+// Ask for an export (`who`: a person id, or "" for everyone) and save it as a download; its file name.
+async function downloadExport(who, password) {
+  let res;
+  try {
+    res = await fetch("/api/export", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ who, password }) });
+  } catch {
+    throw new Error("Budgy is not running. Start it again, then retry.");
+  }
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "The export could not be made.");
+  const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || "budgy-export.zip";
+  const url = URL.createObjectURL(await res.blob());
+  el("a", { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return name;
+}
+
+const whoOptions = () => [{ value: "", label: "Everyone" }, ...peopleOptions()];
+const holds = (x) => [plural(x.accounts, "account"), plural(x.entries, "entry", "entries"), plural(x.holdings, "holding"),
+  plural(x.documents, "document")].join(", ");
+
+function exportSheet(who = "") {
   openSheet({
-    title: "Download a backup",
-    submitLabel: "Download",
-    intro: el("p", { class: "note", text: "Everything but a short README is locked with this password (AES-256). Nobody can open the zip without it, and neither can you: Budgy does not keep it, and it cannot be reset. Save it in a password manager, or write it down with the pen drive." }),
+    title: "Export",
+    submitLabel: "Export",
+    values: { who: String(who) },
+    intro: el("p", { class: "note", style: "margin-bottom:14px", text: "A .zip locked (AES-256) with a password you choose. One person's holds only their accounts and entries, plan, wealth and documents, and brings them back later as a person of their own, here or in another Budgy. Everyone's holds the whole household, like a backup. API keys and the Telegram login are never in it." }),
     fields: [
-      { name: "password", label: "Password", type: "password", autofocus: true, maxlength: 200,
-        hint: "At least 8 characters. A few words you will remember work well" },
-      { name: "again", label: "Password again", type: "password", maxlength: 200 },
+      { name: "who", label: "Whose", type: "select", options: whoOptions() },
+      ...passwordFields(),
     ],
     async onSubmit(v) {
-      if (v.password !== v.again) throw new Error("The two passwords are not the same.");
-      let res;
-      try {
-        res = await fetch("/api/backup", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ password: v.password }) });
-      } catch {
-        throw new Error("Budgy is not running. Start it again, then retry.");
-      }
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "The backup could not be made.");
-      const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || "budgy-backup.zip";
-      const url = URL.createObjectURL(await res.blob());
-      el("a", { href: url, download: name }).click();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
-      await state.refresh();
-      toast(`Saved ${name}. Keep a copy off this laptop`);
+      const name = await downloadExport(v.who, checkedPassword(v));
+      toast(`Saved ${name}. Keep its password: without it the file cannot be opened`);
     },
   });
 }
 
-function restoreSheet() {
+// A file is read once to see what it holds; then importChoice says what to do with it.
+async function openFile(v) {
+  if (!v.file) throw new Error("Choose the export's .zip file.");
+  const file = base64(await v.file.arrayBuffer());
+  return { file, password: v.password, info: await api("POST", "/api/import/peek", { file, password: v.password }) };
+}
+
+async function bringIn({ file, password }, person, name) {
+  const r = await api("POST", "/api/import/person", { file, password, person, name });
+  await state.refresh();
+  toast(`${r.name} added: ${holds(r)}`);
+}
+
+function importSheet() {
   openSheet({
-    title: "Restore from a backup",
-    submitLabel: "Replace everything with this backup",
-    intro: el("p", { class: "note", text: "Everything in Budgy becomes what the backup holds: entries, plan, wealth, documents and voice notes. What is here now is saved first, as a zip next to the database in the data folder. API keys and the Telegram login are not in a backup and stay as they are." }),
+    title: "Import",
+    submitLabel: "Open",
+    intro: el("p", { class: "note", style: "margin-bottom:14px", text: "An export from Budgy, or a backup. Nothing changes until you choose what to do with it." }),
     fields: [
-      { name: "file", label: "Backup file", type: "file", accept: ".zip,application/zip" },
+      { name: "file", label: "File", type: "file", accept: ".zip,application/zip" },
       { name: "password", label: "Password", type: "password", maxlength: 200,
-        hint: "The one typed when the backup was made; for an automatic one the recovery key (left empty, this Budgy's own key is tried)" },
+        hint: "The one typed when it was exported. For a backup, its recovery key (left empty, this Budgy's own is tried)" },
     ],
     async onSubmit(v) {
-      if (!v.file) throw new Error("Choose the backup's .zip file.");
-      const file = base64(await v.file.arrayBuffer());
-      const r = await api("POST", "/api/restore", { file, password: v.password });
-      toast(`Restored ${plural(r.counts.entries, "entry", "entries")}${r.made ? ` from ${dateFull(r.made)}` : ""}. The old data is in ${r.kept}`);
+      const opened = await openFile(v);
+      setTimeout(() => importChoice(opened));
+    },
+  });
+}
+
+// One of the file's people joins as a new person (any file); a household's can instead replace
+// everything here, as a restore does.
+function importChoice(opened, { addOnly = false, name = "" } = {}) {
+  const { info } = opened;
+  const household = info.scope === "household";
+  const byId = (id) => info.people.find((x) => String(x.id) === String(id)) ?? info.people[0];
+  const nameFor = (x) => (x.taken ? "" : x.name);
+  const made = info.made ? `, made ${stamp(info.made)}` : "";
+  const what = household ? `${info.backup ? "A backup" : "An export of everyone"}${made}` : `An export of ${info.people[0].name}${made}`;
+  openSheet({
+    title: household ? "Import from a household's file" : `Import ${info.people[0].name}`,
+    submitLabel: "Import",
+    values: { what: "add", person: String(info.people[0].id), name: name || nameFor(info.people[0]) },
+    intro: el("div", { style: "margin-bottom:14px" },
+      el("p", { class: "note", text: `${what}.` }),
+      info.people.map((x) => el("p", { class: "note", style: "margin:4px 0 0", text: `${x.name}: ${holds(x)}` }))),
+    fields: [
+      household && !addOnly && { name: "what", label: "Do", type: "seg",
+        options: [{ value: "add", label: "Add one person from it" }, { value: "replace", label: "Replace everything here" }],
+        hint: (v) => (v.what === "replace" ? "Everything in Budgy becomes what the file holds. What is here now is saved first, as a zip next to the database in the data folder" : null) },
+      info.people.length > 1 && { name: "person", label: "Who", type: "select", show: (v) => v.what !== "replace",
+        options: info.people.map((x) => ({ value: String(x.id), label: x.name })) },
+      { name: "name", label: "Their name here", maxlength: 40, show: (v) => v.what !== "replace",
+        hint: (v) => (byId(v.person).taken ? `${byId(v.person).name} is already here: give them another name` : "They join as a person of their own, with everything of theirs") },
+    ].filter(Boolean),
+    onChange(changed, v, set) {
+      if (changed === "person") set("name", nameFor(byId(v.person)));
+    },
+    async onSubmit(v) {
+      if (v.what === "replace") {
+        const r = await api("POST", "/api/import/replace", { file: opened.file, password: opened.password });
+        toast(`Replaced with ${plural(r.counts.entries, "entry", "entries")}. The old data is in ${r.kept}`);
+        return void setTimeout(() => location.reload(), 1500);
+      }
+      await bringIn(opened, byId(v.person).id, v.name);
+    },
+  });
+}
+
+// Export (whose, then a password) beside Import (a file, then what to do with it).
+function transferCard() {
+  const pick = el("select", { class: "input select", "aria-label": "Whose things to export" },
+    whoOptions().map((o) => el("option", { value: o.value, text: o.label, selected: o.value === String(state.who ?? "") })));
+  return card({},
+    el("div", { class: "card-head", style: "margin:0" },
+      el("h2", { text: "Import / export" }),
+      el("span", { class: "note", text: "One person or everyone, as a .zip locked with a password you choose" })),
+    el("div", { class: "backup-main" },
+      el("div", { class: "backup-side" },
+        el("div", { class: "row-title", text: "Export" }),
+        el("p", { class: "note", text: "One person's things only, to keep or bring back later; or the whole household" }),
+        el("div", { class: "backup-pick" }, pick,
+          el("button", { type: "button", class: "btn primary", onclick: () => exportSheet(pick.value) }, "Export"))),
+      el("div", { class: "backup-side" },
+        el("div", { class: "row-title", text: "Import" }),
+        el("p", { class: "note", text: "Someone from an export (or a backup) joins as a new person; a household's file can also replace everything" }),
+        el("button", { type: "button", class: "btn", onclick: importSheet }, "Import a file"))));
+}
+
+// ---------- backup ----------
+
+// Putting a backup from the folder back: one warning, and the key only for a zip another Budgy made.
+function restoreSheet(f) {
+  const when = stamp(f.made);
+  openSheet({
+    title: `Restore the backup of ${when}?`,
+    submitLabel: "Yes, replace everything",
+    intro: el("div", { style: "margin-bottom:14px" },
+      el("p", { class: "note", text: "Everything in Budgy becomes what this backup holds: entries, plan, wealth, documents and voice notes. API keys and the Telegram login stay as they are." }),
+      el("p", { class: "form-error", style: "margin:10px 0 0", text: `Everything done in Budgy after ${when} goes. What is here now is saved first, as a zip next to the database in the data folder.` })),
+    fields: [
+      { name: "key", label: "Recovery key", type: "password", maxlength: 200,
+        hint: "Only for a backup another Budgy made, say from the old laptop. Left empty, this Budgy's own key opens it" },
+    ],
+    async onSubmit(v) {
+      const r = await api("POST", "/api/backup/auto/restore", { name: f.name, key: v.key });
+      toast(`Restored ${plural(r.counts.entries, "entry", "entries")} from ${when}. The old data is in ${r.kept}`);
       setTimeout(() => location.reload(), 1500);
     },
   });
@@ -1097,49 +1242,65 @@ async function keySheet() {
   });
 }
 
+// The schedule and folder, then Restore and Back up now (the recovery key an icon beside it). Off
+// greys out (and disables) everything automatic; the key greys but still opens; Restore stays.
 function backupCard(auto, snaps) {
   const lastDay = state.meta.last_backup;
   const days = lastDay ? Math.round((new Date(state.meta.today) - new Date(lastDay)) / 86400000) : null;
   const due = days == null || days > BACKUP_DUE_DAYS;
-  const onOff = el("div", { class: "seg", role: "radiogroup", "aria-label": "Automatic backups" },
-    [["1", "On"], ["", "Off"]].map(([value, label]) => el("label", {},
+  const onOff = el("div", { class: "seg switch", role: "radiogroup", "aria-label": "Automatic backups", title: "Automatic backups, checked every hour while Budgy runs" },
+    [["", "Off"], ["1", "On"]].map(([value, label]) => el("label", {},
       el("input", { type: "radio", name: "auto-backup", value, checked: auto.on === !!value, onchange: () => saveAuto({ on: !!value }) }),
       el("span", { text: label }))));
   const numberBox = (name, label, max) => el("input", { class: "input", type: "number", min: 1, max, step: 1, value: auto[name],
     "aria-label": label, onchange: (e) => saveAuto({ [name]: e.target.value }) });
-  const status = auto.error ? el("p", { class: "form-error", style: "margin-top:4px", text: auto.error })
+  const status = auto.error ? el("p", { class: "form-error", text: auto.error })
     : el("p", { class: "note", text: [
-      auto.last_at ? `Last automatic one ${stamp(auto.last_at)}` : "No automatic backup yet",
-      plural(auto.files.length, "backup") + " in the folder",
+      auto.last_at ? `Last one ${stamp(auto.last_at)}` : "No automatic backup yet",
       auto.on && (auto.due ? "next within the hour while Budgy runs" : `next ${stamp(auto.next_at)}`),
     ].filter(Boolean).join(" · ") });
+  const pick = el("select", { class: "input select", "aria-label": "Backup to restore", disabled: !auto.files.length },
+    auto.files.length ? auto.files.map((f, i) => el("option", { value: f.name, text: `${stamp(f.made)} · ${sizeText(f.size)}${i ? "" : " · latest"}` }))
+      : el("option", { text: "No backups in the folder yet" }));
   const kept = snaps.filter((x) => x.done_at);
+  const keyOn = auto.on && !auto.key_saved;
 
   return card({},
     el("div", { class: "card-head", style: "margin:0" },
       el("h2", { text: "Backup" }),
       el("span", { class: `chip ${due ? "due" : "ok"}`, text: lastDay ? `last ${days === 0 ? "today" : dateFull(lastDay)}` : "never backed up" }),
       el("span", { class: "note", style: "margin-right:auto",
-        title: "Everything typed into Budgy: the database (entries, accounts, plan, wealth, bonds, goals), documents and voice notes. API keys and the Telegram login stay out; add them again after restoring.",
+        title: "Everything typed into Budgy: the database (entries, accounts, plan, wealth, bonds, goals), documents and voice notes, locked with the recovery key. API keys and the Telegram login stay out; add them again after restoring.",
         text: "Locked .zips of everything" }),
-      el("button", { type: "button", class: "btn small primary", onclick: backupNow, title: `An automatic backup now, into ${auto.path}` }, "Back up now"),
-      el("button", { type: "button", class: "btn small", onclick: backupSheet, title: "A backup locked with a password you type, downloaded" }, "Download"),
-      el("button", { type: "button", class: "btn small", onclick: restoreSheet }, "Restore")),
-    el("div", { class: "fields", style: "margin-top:14px" },
-      field("Automatic backups", onOff, "Checked every hour while Budgy runs", true),
-      field("Every (days)", numberBox("every_days", "Back up every, days", 366), "Like a fixed cost's every few days", true),
-      field("Keep the last", numberBox("keep", "Automatic backups kept", 100), "Older ones in the folder go", true),
-      field("Folder", el("input", { class: "input", value: auto.folder, placeholder: auto.default_folder, "aria-label": "Backup folder",
-        onchange: (e) => saveAuto({ folder: e.target.value }) }),
-        "Empty: the default. A pen drive, or an SMB or SFTP share mounted as a folder (Files app, fstab, rclone mount)", true)),
-    status,
-    el("div", { class: "key-list" },
-      el("div", { class: "key-row" },
-        el("div", {},
-          el("div", { class: "row-title" }, "Recovery key",
-            el("span", { class: `chip ${auto.key_saved ? "ok" : "due"}`, text: auto.key_saved ? "saved" : "copy it somewhere safe" })),
-          el("p", { class: "note", text: "What opens automatic backups away from this laptop" })),
-        el("button", { type: "button", class: `btn small ${auto.key_saved ? "" : "primary"}`, onclick: () => keySheet().catch((err) => toast(err.message)) }, "Show key")),
+      el("span", { class: "note", text: "Automatic" }),
+      onOff),
+    el("fieldset", { class: "auto-part", disabled: !auto.on },
+      el("div", { class: "fields backup-settings" },
+        field("Every (days)", numberBox("every_days", "Back up every, days", 366), "Checked every hour while Budgy runs", true),
+        field("Keep the last", numberBox("keep", "Automatic backups kept", 100), "Older ones in the folder go", true),
+        field("Folder", el("input", { class: "input", value: auto.folder, placeholder: auto.default_folder, "aria-label": "Backup folder",
+          onchange: (e) => saveAuto({ folder: e.target.value }) }),
+          "Empty: the default. A pen drive, or an SMB or SFTP share mounted as a folder (Files app, fstab, rclone mount)"))),
+    el("div", { class: "backup-main" },
+      el("div", { class: `backup-side${auto.on ? "" : " off"}` },
+        el("div", { class: "row-title", text: "Back up" }),
+        status,
+        el("div", { class: "backup-now" },
+          // The recovery key, out of the way but kept: a dot on it until a copy is saved.
+          el("button", { type: "button", class: "icon-btn tool", "aria-label": "Recovery key",
+            title: auto.key_saved ? "Recovery key (saved): opens these backups on another laptop"
+              : "Recovery key: copy it somewhere safe, it opens these backups on another laptop if this one is lost",
+            onclick: () => keySheet().catch((err) => toast(err.message)) },
+            icon("key"), keyOn ? el("span", { class: "key-dot" }) : null),
+          el("button", { type: "button", class: "btn primary", disabled: !auto.on, onclick: backupNow, title: `Into ${auto.path}, without waiting for the schedule` }, "Back up now"))),
+      el("div", { class: "backup-side" },
+        el("div", { class: "row-title" }, "Restore",
+          el("span", { class: "note", text: ` · ${plural(auto.files.length, "backup")} in the folder` })),
+        el("p", { class: "note", text: "Budgy goes back to the one picked. What is here now is saved first" }),
+        el("div", { class: "backup-pick" }, pick,
+          el("button", { type: "button", class: "btn danger", disabled: !auto.files.length,
+            onclick: () => restoreSheet(auto.files.find((f) => f.name === pick.value)) }, "Restore")))),
+    kept.length > 0 && el("div", { class: "key-list" },
       kept.map((x) => el("div", { class: "key-row" },
         el("div", {},
           el("div", { class: "row-title", text: `Before ${x.label}` }),
@@ -1147,7 +1308,7 @@ function backupCard(auto, snaps) {
         el("button", { type: "button", class: "btn small", title: "Budgy as it was then; everything done since goes", onclick: () => goBack(x) }, "Go back")))));
 }
 
-// General: the household-wide settings. How Budgy looks, opens and keeps logs, the people, then backup.
+// General: the household-wide settings. How Budgy looks, opens and keeps logs, the people, then backup and import / export.
 async function general() {
   const { meta } = state;
   const [data, auto, snaps] = await Promise.all([api("GET", "/api/lists"), api("GET", "/api/backup/auto"), api("GET", "/api/snapshots")]);
@@ -1171,7 +1332,8 @@ async function general() {
         field("Keep Review history (days)", number("history_keep_days", "Keep Review history, days", { min: 7, max: 3650, step: 1 }),
           "What was said and what it became. Entries always stay", true))),
     el("div", { class: "span-5" }, peopleCard(data)),
-    backupCard(auto, snaps));
+    backupCard(auto, snaps),
+    transferCard());
 }
 
 // ---------- screen ----------

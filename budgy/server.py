@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import ai, backup, bonds, cas, connections, db, documents, goals, groww, health, income, kite, ledger, phone, reminders, snapshots, sources, statement, telegram, usual, voice, wealth
+from . import ai, backup, bonds, cas, connections, db, documents, exports, goals, groww, health, income, kite, ledger, phone, reminders, snapshots, sources, statement, telegram, usual, voice, wealth
 
 STATIC_DIR = (Path(__file__).resolve().parent / "static").resolve()
 CONTENT_TYPES = {
@@ -144,20 +144,20 @@ def _bank_statement(r):
     return 201, statement.open_file(r.conn, body)
 
 
-def _backup(r):
+def _export(r):
     # POST, so the password travels in the body, never in the address.
-    name, content = backup.make(r.conn, r.body)
+    name, content = exports.export(r.conn, r.body)
     return 200, Download(name, "application/zip", content)
 
 
-def _restore(r):
+def _import_body(r):
     # The zip travels as base64 in JSON beside its password, as a CAS does.
     try:
-        body = db.as_object(json.loads(r.raw(backup.MAX_BYTES * 4 // 3 + 4096) or b"{}"))
-        raw = base64.b64decode(body.get("file") or "", validate=True)
+        body = db.as_object(json.loads(r.raw(exports.MAX_BYTES * 4 // 3 + 4096) or b"{}"))
+        body["raw"] = base64.b64decode(body.pop("file", None) or "", validate=True)
     except (json.JSONDecodeError, ValueError):
         raise db.ValidationError("The file could not be read; try again.")
-    return 200, backup.restore(r.conn, raw, body.get("password") or None)
+    return body
 
 
 def _download(r):
@@ -375,13 +375,16 @@ ROUTES = [(method, re.compile(f"^{pattern}$"), handler) for method, pattern, han
     ("POST", "/api/telegram/sign-in", lambda r: (200, telegram.sign_in(r.body))),
     ("POST", "/api/telegram/chat", lambda r: (200, telegram.pick_chat(r.body))),
 
-    ("POST", "/api/backup", _backup),
-    ("POST", "/api/restore", _restore),
     ("GET", "/api/backup/auto", lambda r: (200, backup.auto_status())),
     ("PUT", "/api/backup/auto", lambda r: (200, backup.set_auto(r.conn, r.body))),
     ("POST", "/api/backup/auto/run", lambda r: (200, backup.run(r.conn, force=True))),
+    ("POST", "/api/backup/auto/restore", lambda r: (200, backup.restore_auto(r.conn, r.body))),
     # The recovery key, on purpose (the owner's choice): a copy has to leave this laptop.
     ("POST", "/api/backup/key", lambda r: (200, backup.show_key())),
+    ("POST", "/api/export", _export),
+    ("POST", "/api/import/peek", lambda r: (200, exports.peek(r.conn, _import_body(r)))),
+    ("POST", "/api/import/person", lambda r: (201, exports.bring_in(r.conn, _import_body(r)))),
+    ("POST", "/api/import/replace", lambda r: (200, exports.replace(r.conn, _import_body(r)))),
     ("GET", "/api/snapshots", lambda r: (200, snapshots.listing())),
     ("POST", r"/api/snapshots/([\d-]+)/revert", _by_key(snapshots.revert, "That snapshot is no longer kept.")),
     ("PUT", r"/api/connections/(\w+)", _connection_save),

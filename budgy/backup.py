@@ -2,12 +2,13 @@
 
 The zip holds the database (a consistent copy taken through SQLite's backup, safe while
 Budgy runs), the documents and the voice notes, with a manifest and a README saying how to
-put it back. Everything but the README is encrypted with a password (AES-256, WinZip's
+put it back. Everything but the README is encrypted with the recovery key (AES-256, WinZip's
 format: 7-Zip opens it). Keys and the Telegram login stay out: secrets never leave through
 the app, and both are set up again in Prefs after a restore.
 
-Restoring first saves what is here now as a zip beside the database, then makes the
-database, documents and voice notes match the backup, and upgrades the database in place.
+Restoring (one of the zips in the folder, picked in Prefs) first saves what is here now as a
+zip beside the database, then makes the database, documents and voice notes match the backup,
+and upgrades the database in place.
 
 Automatic backups: every few days (checked while Budgy runs) the same zip goes into a folder
 (by default ~/.local/share/budgy/backups; any mounted folder works: a pen drive, an SMB or SFTP
@@ -19,6 +20,7 @@ key on request, since without a copy of it elsewhere the backups die with this l
 import io
 import json
 import os
+import re
 import secrets
 import shutil
 import sqlite3
@@ -35,15 +37,12 @@ from .db import ValidationError
 FORMAT = 1
 DATABASE = "budgy.db"                                  # its name inside the zip, whatever the file is called
 FOLDERS = {"documents": documents.folder, "voice": voice.folder}
-MAX_BYTES = 500 * 1024 * 1024                          # a restore's upload
-MIN_PASSWORD = 8
 TABLES = ("people", "accounts", "transactions")        # a Budgy database has these
 
 README = """Budgy backup, made {made}.
 
-Everything except this README is encrypted (AES-256) with the password typed when the
-backup was made; an automatic backup (budgy-auto-...) with Budgy's recovery key, shown in
-Prefs > General > Backup. Without it nothing in here can be opened, by anyone.
+Everything except this README is encrypted (AES-256) with Budgy's recovery key, shown in
+Prefs > General > Backup (Show key). Without it nothing in here can be opened, by anyone.
 
 What is inside:
   budgy.db     the database: entries, accounts, plan, wealth, bonds, goals, reminders, settings
@@ -53,10 +52,11 @@ What is inside:
 
 Not inside: API keys and the Telegram login. Add them again in Prefs after restoring.
 
-To put it back: open Budgy (uv run budgy), go to Prefs > General > Backup and choose
-Restore from a backup. What is there now is saved first as a zip next to the database.
+To put it back: put this zip in Budgy's backup folder (or point the folder at where it
+is) in Prefs > General > Backup, pick it under Restore and give the recovery key if this
+Budgy did not make it. What is there now is saved first as a zip next to the database.
 
-By hand: open the zip with 7-Zip and the password (on Linux: 7z x <this file>, from
+By hand: open the zip with 7-Zip and the recovery key (on Linux: 7z x <this file>, from
 the 7zip or p7zip-full package; the plain unzip command cannot open it). Then, with
 Budgy stopped, copy budgy.db to data/budgy.db, documents/ to
 data/budgy-documents/ and voice/ to data/budgy-voice/, then start Budgy; it upgrades
@@ -90,36 +90,33 @@ def _counts(conn):
             "holdings": one("SELECT COUNT(*) FROM holdings"), "documents": one("SELECT COUNT(*) FROM documents")}
 
 
-def _zip(conn, now, password=None):
+def _zip(conn, now, password=None, **manifest):
     """The zip; with a password everything after the README is encrypted. (Without one only for
     the copy kept beside the database before a restore, which is no less private than data/.)"""
+    files = {name: sorted(f for f in folder().iterdir() if f.is_file()) if folder().is_dir() else []
+             for name, folder in FOLDERS.items()}
+    return pack(now, _snapshot(conn), files, password, README, counts=_counts(conn), **manifest)
+
+
+def pack(now, database, files, password, readme, **manifest):
+    """A Budgy zip: the README in plain text, then the database bytes, the files ({folder: [paths]})
+    and the manifest, encrypted with `password` when given. Exports (exports.py) are made the same way."""
     out = io.BytesIO()
     with pyzipper.AESZipFile(out, "w", compression=pyzipper.ZIP_DEFLATED, compresslevel=6) as z:
-        z.writestr("README.txt", README.format(made=db.show_day(now.date().isoformat())))
+        z.writestr("README.txt", readme.format(made=db.show_day(now.date().isoformat())))
         if password:
             z.setencryption(pyzipper.WZ_AES, nbits=256)
             z.setpassword(password.encode())
-        z.writestr(DATABASE, _snapshot(conn))
-        files = 0
-        for name, folder in FOLDERS.items():
-            path = folder()
-            for f in sorted(path.iterdir()) if path.is_dir() else []:
-                if f.is_file():
-                    z.write(f, f"{name}/{f.name}")
-                    files += 1
+        z.writestr(DATABASE, database)
+        count = 0
+        for name, paths in files.items():
+            for f in paths:
+                z.write(f, f"{name}/{f.name}")
+                count += 1
         made = now.isoformat(timespec="seconds")
         z.writestr("manifest.json", json.dumps({"app": "Budgy", "format": FORMAT, "made": made,
-                                                "database": DATABASE, "counts": _counts(conn), "files": files}, indent=2))
+                                                "database": DATABASE, "files": count, **manifest}, indent=2))
     return out.getvalue()
-
-
-def _password(data):
-    password = data.get("password")
-    if not isinstance(password, str) or len(password) < MIN_PASSWORD:
-        raise ValidationError(f"Choose a password of at least {MIN_PASSWORD} characters. A few words you will remember work well.")
-    if len(password) > 200:
-        raise ValidationError("Keep the password under 200 characters.")
-    return password
 
 
 def _note(conn, now):
@@ -128,14 +125,6 @@ def _note(conn, now):
     with conn:
         conn.execute("INSERT INTO meta (key, value) VALUES ('last_backup', ?) "
                      "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (now.date().isoformat(),))
-
-
-def make(conn, data, now=None):
-    """(file name, zip bytes) for a download, encrypted with `data["password"]`."""
-    password = _password(db.as_object(data))
-    now = now or datetime.now()
-    _note(conn, now)
-    return f"{db.db_path().stem}-backup-{now:%Y-%m-%d}.zip", _zip(conn, now, password)
 
 
 # ---------- automatic backups ----------
@@ -197,7 +186,15 @@ def auto_status(_conn=None, now=None):
             "key_made": bool(s["recovery"]), "key_saved": bool(s["key_saved"]),
             "last_at": s["last_at"], "last_file": s["last_file"], "error": s["error"],
             "next_at": nxt and nxt.isoformat(timespec="minutes"), "due": bool(_due(s, now)),
-            "files": [{"name": f.name, "size": f.stat().st_size} for f in files]}
+            "files": [{"name": f.name, "size": f.stat().st_size, "made": _made(f)} for f in files]}
+
+
+def _made(path):
+    """When a backup in the folder was made, from its name (its file time if renamed)."""
+    m = re.search(r"-auto-(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})(\d{2})\.zip$", path.name)
+    if m:
+        return f"{m[1]}T{m[2]}:{m[3]}:{m[4]}"
+    return datetime.fromtimestamp(path.stat().st_mtime).isoformat(timespec="seconds")
 
 
 def set_auto(conn, data):
@@ -277,7 +274,7 @@ def run(conn, force=False, now=None):
 # ---------- putting one back ----------
 
 def _read(raw, password):
-    """The backup's database bytes and files ({folder: {name: bytes}}), checked."""
+    """The backup's database bytes, files ({folder: {name: bytes}}) and manifest, checked."""
     try:
         z = pyzipper.AESZipFile(io.BytesIO(raw))
         if password:
@@ -288,11 +285,11 @@ def _read(raw, password):
         if "password" not in str(exc).lower():
             raise
         raise ValidationError("That password does not open this backup." if password
-                              else "This backup is locked: type the password it was made with.")
+                              else "This backup is locked with another Budgy's recovery key: type that key.")
     except (pyzipper.BadZipFile, json.JSONDecodeError, KeyError):
-        raise ValidationError("That is not a Budgy backup: choose the .zip that Download backup made.")
+        raise ValidationError("That is not a Budgy backup.")
     if manifest.get("app") != "Budgy" or DATABASE not in names:
-        raise ValidationError("That is not a Budgy backup: choose the .zip that Download backup made.")
+        raise ValidationError("That is not a Budgy backup.")
     if manifest.get("format", 0) > FORMAT:
         raise ValidationError("That backup was made by a newer Budgy. Update Budgy, then restore it.")
     files = {name: {} for name in FOLDERS}
@@ -304,7 +301,7 @@ def _read(raw, password):
         if not name or "/" in name or "\\" in name or name.startswith("."):
             raise ValidationError(f"That backup holds an odd file name ({info.filename}), so nothing was restored.")
         files[folder][name] = z.read(info)
-    return z.read(DATABASE), files
+    return z.read(DATABASE), files, manifest
 
 
 def _open(data, tmp):
@@ -327,20 +324,36 @@ def _open(data, tmp):
     return source
 
 
+def restore_auto(conn, data, now=None):
+    """Restore one of the backups in the folder, by `data["name"]` as auto_status lists it; `key`
+    only for a zip another Budgy made (this one's own key is tried first)."""
+    data = db.as_object(data)
+    path = _folder(_settings())
+    files = {f.name: f for f in path.glob(_pattern())} if path.is_dir() else {}
+    if data.get("name") not in files:   # only a name listed: nothing outside the folder is read
+        raise ValidationError("That backup is no longer in the folder.")
+    key = data.get("key")
+    return restore(conn, files[data["name"]].read_bytes(), key.strip() if isinstance(key, str) and key.strip() else None, now=now)
+
+
+def unlock(raw, password=None):
+    """(database bytes, files, manifest) of a Budgy zip: a backup or an export. With no password,
+    this Budgy's recovery key is tried, so its own automatic backups open as they are."""
+    key = not password and _settings()["recovery"]
+    if key:
+        try:
+            return _read(raw, key)
+        except ValidationError:
+            pass
+    return _read(raw, password)
+
+
 def restore(conn, raw, password=None, now=None):
     """Make this Budgy match the backup `raw` (zip bytes), opened with `password`. Returns what was
     restored and where what was here before is kept."""
     if not raw:
         raise ValidationError("Choose a backup file.")
-    data = None
-    key = not password and _settings()["recovery"]
-    if key:   # an automatic backup of this Budgy opens with its own key
-        try:
-            data, files = _read(raw, key)
-        except ValidationError:
-            pass
-    if data is None:
-        data, files = _read(raw, password)
+    data, files, _manifest = unlock(raw, password)
     now = now or datetime.now()
     with tempfile.TemporaryDirectory() as tmp:
         source = _open(data, tmp)

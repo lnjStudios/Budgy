@@ -370,7 +370,8 @@ function tagInput(start, placeholder, id, kind = TAGS) {
 // intro and extra are optional nodes shown above the fields and above the buttons.
 // Returns { set(name, value), values() } so shortcuts outside the fields can fill them.
 
-export function openSheet({ title, fields, values = {}, submitLabel = "Save", onSubmit, onDelete, deleteLabel = "Delete", onChange, intro, extra }) {
+// `confirmDelete: false`: the delete button acts on the first press (it opens a sheet that asks).
+export function openSheet({ title, fields, values = {}, submitLabel = "Save", onSubmit, onDelete, deleteLabel = "Delete", confirmDelete = true, onChange, intro, extra }) {
   const dialog = $("sheet");
   const controls = new Map();
   const error = el("p", { class: "form-error", role: "alert", hidden: true });
@@ -532,7 +533,7 @@ export function openSheet({ title, fields, values = {}, submitLabel = "Save", on
     run(() => onSubmit(current));
   });
   deleteBtn?.addEventListener("click", () => {
-    if (!armed) {
+    if (!armed && confirmDelete) {
       armed = true;
       deleteBtn.textContent = "Yes, delete it for good";
       return;

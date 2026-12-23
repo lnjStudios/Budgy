@@ -1,7 +1,7 @@
-// Boot, navigation, the person picker and the theme switch.
+// Boot, navigation, the person picker and the theme switch. People are added in Prefs > General > People.
 
 import { $, el, icon, api, state, whoQuery } from "./core.js";
-import { openSheet, hideTip, toast, installTips } from "./ui.js";
+import { hideTip, toast, installTips } from "./ui.js";
 import { installPicker } from "./picker.js";
 import { openEntry } from "./entry.js";
 import * as home from "./home.js";
@@ -18,7 +18,6 @@ const SCREENS = [
 ];
 // Preferences is reached from the button at the top right, not from the tabs.
 const PREFS = ["prefs", "Prefs", prefs];
-const ADD_PERSON = "__add";
 
 const current = () => [...SCREENS, PREFS].find(([key]) => "#" + key === location.hash) || SCREENS[0];
 
@@ -41,8 +40,7 @@ function fillWho() {
   const select = $("who");
   select.replaceChildren(
     el("option", { value: "", text: "Everyone" }),
-    ...state.meta.people.map((p) => el("option", { value: p.id, text: p.name })),
-    el("option", { value: ADD_PERSON, text: "Add a person…" }));
+    ...state.meta.people.map((p) => el("option", { value: p.id, text: p.name })));
   select.value = state.who;
 }
 
@@ -56,20 +54,6 @@ async function refresh() {
   await draw();
 }
 
-function addPerson() {
-  openSheet({
-    title: "Add a person",
-    fields: [{ name: "name", label: "Name", placeholder: "A family member", maxlength: 40, autofocus: true,
-      hint: "They get their own income, commitments, accounts and holdings" }],
-    async onSubmit(v) {
-      const person = await api("POST", "/api/people", v);
-      state.who = String(person.id);
-      await refresh();
-      toast(`${person.name} added`);
-    },
-  });
-}
-
 async function start() {
   state.refresh = refresh;
   installPicker();
@@ -81,10 +65,6 @@ async function start() {
   $("prefs-btn").append(icon("prefs"));
 
   $("who").addEventListener("change", (e) => {
-    if (e.target.value === ADD_PERSON) {
-      e.target.value = state.who;
-      return addPerson();
-    }
     state.who = e.target.value;
     refresh().catch((err) => toast(err.message));
   });

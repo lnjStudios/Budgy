@@ -240,7 +240,7 @@ def flow(t):
         y += 120
 
     # The ledger, with what you type on one side and the bank's check on the other.
-    svg.append(step(cx - 130, y, 260, 84, "Spend", "your ledger", t, filled=True))
+    svg.append(step(cx - 130, y, 260, 84, "Spend", "your month's kaccha chittha", t, filled=True))
     svg.append(step(72, y, 214, 84, "Direct entry", "typed into Budgy", t))
     svg.append(arrow([(298, y + 42), (310, y + 42)], t))
     svg.append(step(614, y, 214, 84, "Bank statement", "catches what you missed", t))
@@ -249,7 +249,7 @@ def flow(t):
     # Right well: what you own, evenly spaced from the chips' row down to Wealth, which sits beside Spend.
     svg.append(well(900, 40, 340, 656, "SAVINGS & INVESTMENTS", t))
     sources = [("Bank & cash", "accounts and emergency fund"), ("Zerodha · Groww", "synced straight from the broker"),
-               ("CAS", "any broker, any fund"), ("Bond reports", "Wint's, to the paisa")]
+               ("CAS", "any broker, any fund"), ("Bond reports", "no paisa left behind")]
     bus, gap = 1206, (y - 112) / len(sources)
     for i, (title, sub) in enumerate(sources):
         sy = 112 + i * gap
@@ -257,7 +257,7 @@ def flow(t):
         svg.append(line([(1188, sy + 42), (bus, sy + 42)], t))
     svg.append(line([(bus, 154), (bus, y + 42)], t))
     svg.append(arrow([(bus, y + 42), (1188, y + 42)], t))
-    svg.append(step(932, y, 244, 84, "Wealth", "net worth, kept current", t, filled=True))
+    svg.append(step(932, y, 244, 84, "Wealth", "rich people, rich report", t, filled=True))
     svg.append("</svg>")
     return "\n".join(svg)
 

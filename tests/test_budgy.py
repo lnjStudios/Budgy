@@ -1059,6 +1059,109 @@ class BudgyTest(unittest.TestCase):
         self.assertTrue(connections.clear(self.conn, "telegram"))
         self.assertIsNone(connections.get("telegram", "api_hash"))
 
+    # ---------- export and import ----------
+
+    def _ma_with_things(self):
+        """Ma with an account, entries (one moving money from mine), a fund topped up from it, a SIP,
+        a bill and a goal; and an entry of mine she must never see."""
+        ma = db.add_person(self.conn, {"name": "Ma"})["id"]
+        hers = ledger.add_account(self.conn, {"name": "Ma bank", "kind": "bank", "person_id": ma, "opening": 5000})["id"]
+        db.update_person(self.conn, ma, {"name": "Ma", "default_account_id": hers})
+        mine = {c["name"]: c["id"] for c in ledger.categories(self.conn, who=ma)}
+        ledger.create_transaction(self.conn, {"amount": 300, "day": "2026-11-04", "kind": "expense", "account_id": hers,
+                                              "category_id": mine["Grocery"], "note": "her vegetables", "tags": ["market"]})
+        ledger.create_transaction(self.conn, {"amount": 1000, "day": "2026-11-05", "kind": "transfer",
+                                              "account_id": self.acc["Bank (UPI)"], "to_account_id": hers})
+        self.add(222, note="my own secret")
+        place = next(p["id"] for p in wealth.places(self.conn) if p["person_id"] == self.me)
+        fund = wealth.add_holding(self.conn, {"place_id": place, "person_id": ma, "name": "Her fund", "asset_class": "emergency",
+                                              "value": 2000, "day": "2026-11-01"})["id"]
+        put = wealth.move(self.conn, {"holding_id": fund, "way": "in", "amount": 500, "day": "2026-11-20", "account_id": hers})
+        sip = income.add_commitment(self.conn, {"person_id": ma, "name": "Her SIP", "amount": 700, "kind": "invest"})
+        income.pay(self.conn, sip["id"], {"account_id": hers, "month": "2026-11", "day": "2026-11-10"}, today=date(2026, 11, 14))
+        bill = documents.add(self.conn, {"filename": "veg.pdf", "transaction_id": put["transaction_id"]}, b"%PDF-1.4 bill")
+        goals.add(self.conn, {"person_id": ma, "name": "Trip", "target": 9000})
+        return ma, hers, fund, bill
+
+    def test_export_one_person_then_delete_and_bring_back(self):
+        import io, sqlite3, pyzipper
+        from budgy import exports
+        ma, hers, fund, bill = self._ma_with_things()
+        balances = {a["name"]: a["balance_paise"] for a in ledger.accounts(self.conn)}
+        with self.assertRaisesRegex(db.ValidationError, "pet's name"):
+            exports.export(self.conn, {"who": ma, "password": "short"})
+        name, raw = exports.export(self.conn, {"who": ma, "password": "Bholu14Feb2019"}, now=datetime(2026, 12, 23, 9, 0))
+        self.assertTrue(name.endswith("-ma-2026-12-23.zip"))
+        z = pyzipper.AESZipFile(io.BytesIO(raw))
+        z.setpassword(b"Bholu14Feb2019")
+        self.assertIn("Ma", z.read("README.txt").decode())
+        self.assertEqual(json.loads(z.read("manifest.json"))["scope"], "person")
+        self.assertEqual(len([n for n in z.namelist() if n.startswith("documents/")]), 1)
+        self.assertNotIn(b"my own secret", z.read("budgy.db"))          # nobody else's things, not even in free pages
+
+        # Removed with her things: my balance stays where it was (the move from mine is folded in).
+        db.remove_person(self.conn, ma, {"things": "delete"})
+        self.assertEqual([p["id"] for p in db.people(self.conn)], [self.me])
+        self.assertEqual(ledger.accounts(self.conn)[0]["balance_paise"], balances["Bank (UPI)"])
+        for table in ("holdings", "commitments", "goals", "documents"):
+            self.assertEqual(self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0, table)
+        self.assertEqual(list(documents.folder().iterdir()), [])
+        self.assertNotIn("market", ledger.tags(self.conn))
+
+        # Brought back from the file, as a new person with everything of hers.
+        with self.assertRaisesRegex(db.ValidationError, "password"):
+            exports.peek(self.conn, {"raw": raw, "password": "Bholu14Feb2018"})
+        seen = exports.peek(self.conn, {"raw": raw, "password": "Bholu14Feb2019"})
+        self.assertEqual((seen["scope"], [p["name"] for p in seen["people"]], seen["people"][0]["taken"]), ("person", ["Ma"], False))
+        got = exports.bring_in(self.conn, {"raw": raw, "password": "Bholu14Feb2019"})
+        self.assertEqual((got["name"], got["accounts"], got["entries"], got["holdings"], got["documents"]), ("Ma", 1, 3, 1, 1))   # the move from mine is in her starting balance
+        back = {a["name"]: a for a in ledger.accounts(self.conn)}
+        self.assertEqual(back["Ma bank"]["balance_paise"], balances["Ma bank"])
+        self.assertEqual(db.people(self.conn)[1]["default_account_id"], back["Ma bank"]["id"])
+        new_fund = self.conn.execute("SELECT id FROM holdings").fetchone()[0]
+        ref = self.conn.execute("SELECT id, source_ref FROM transactions WHERE source = 'holding'").fetchone()
+        self.assertEqual(ref["source_ref"], f"holding:{new_fund}:{ref['id']}")    # points at the new ids
+        self.assertEqual(self.conn.execute("SELECT MAX(value_paise) FROM snapshots").fetchone()[0], 250000)
+        doc = self.conn.execute("SELECT stored, transaction_id FROM documents").fetchone()
+        self.assertEqual((documents.folder() / doc["stored"]).read_bytes(), b"%PDF-1.4 bill")
+        self.assertEqual(doc["transaction_id"], ref["id"])
+        self.assertIn("market", ledger.tags(self.conn))
+        self.assertEqual(income.payments(self.conn, "2026-11") and len(income.payments(self.conn, "2026-11")), 1)
+        self.assertEqual(self.conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+        # Twice: the name is taken, then under another one; the account name gets hers too.
+        with self.assertRaisesRegex(db.ValidationError, "already here"):
+            exports.bring_in(self.conn, {"raw": raw, "password": "Bholu14Feb2019"})
+        exports.bring_in(self.conn, {"raw": raw, "password": "Bholu14Feb2019", "name": "Mou"})
+        self.assertIn("Ma bank (Mou)", {a["name"] for a in ledger.accounts(self.conn)})
+
+    def test_export_everyone_and_import_from_it(self):
+        from budgy import exports
+        ma, *_ = self._ma_with_things()
+        name, raw = exports.export(self.conn, {"who": "", "password": "Bholu14Feb2019"}, now=datetime(2026, 12, 23))
+        self.assertIn("-everyone-", name)
+        seen = exports.peek(self.conn, {"raw": raw, "password": "Bholu14Feb2019"})
+        self.assertEqual((seen["scope"], [p["taken"] for p in seen["people"]]), ("household", [True, True]))
+        # One person out of a household file: only hers comes, under a new name.
+        exports.bring_in(self.conn, {"raw": raw, "password": "Bholu14Feb2019", "person": ma, "name": "Ma again"})
+        again = next(p["id"] for p in db.people(self.conn) if p["name"] == "Ma again")
+        notes = [t["note"] for t in self.conn.execute(
+            "SELECT note FROM transactions WHERE account_id IN (SELECT id FROM accounts WHERE person_id = ?)", (again,))]
+        self.assertIn("her vegetables", notes)
+        self.assertNotIn("my own secret", notes)
+        # Or everything replaced by it, as a restore.
+        kept = exports.replace(self.conn, {"raw": raw, "password": "Bholu14Feb2019"})["kept"]
+        db.sibling_path(kept.removeprefix(db.db_path().stem)).unlink()
+        self.assertEqual([p["name"] for p in db.people(self.conn)], ["Me", "Ma"])
+        person_file = exports.export(self.conn, {"who": ma, "password": "Bholu14Feb2019"})[1]
+        with self.assertRaisesRegex(db.ValidationError, "one person"):
+            exports.replace(self.conn, {"raw": person_file, "password": "Bholu14Feb2019"})
+
+    def test_every_table_is_copied_or_known(self):
+        from budgy import exports
+        tables = {r[0] for r in self.conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        self.assertEqual(tables - set(exports.TABLES) - set(exports.NOT_COPIED), set())
+
     # ---------- backup ----------
 
     def _zip_names(self, raw):
@@ -1072,12 +1175,9 @@ class BudgyTest(unittest.TestCase):
         voice.folder().mkdir(parents=True, exist_ok=True)
         (voice.folder() / "9.ogg").write_bytes(b"OggS voice")
         connections.save(self.conn, "telegram", {"api_id": "12345", "api_hash": "s3cret"})
-        for bad in ({}, {"password": "short"}):
-            with self.assertRaises(db.ValidationError):
-                backup.make(self.conn, bad)
         self.assertIsNone(backup.last(self.conn))
-        name, raw = backup.make(self.conn, {"password": "mango lassi 42"}, now=datetime(2026, 12, 2, 10, 30))
-        self.assertEqual(name, f"{db.db_path().stem}-backup-2026-12-02.zip")
+        backup._note(self.conn, datetime(2026, 12, 2, 10, 30))
+        raw = backup._zip(self.conn, datetime(2026, 12, 2, 10, 30), "mango lassi 42")
         names = self._zip_names(raw)
         self.assertTrue({"budgy.db", "manifest.json", "README.txt", "voice/9.ogg"} <= names)
         self.assertEqual(sum(n.startswith("documents/") for n in names), 1)
@@ -1146,6 +1246,14 @@ class BudgyTest(unittest.TestCase):
         backup.restore(self.conn, raw)
         self.assertEqual([t["note"] for t in ledger.entries_between(self.conn, "2026-11-01", "2026-11-30")], ["in the backup"])
         backup.restore(self.conn, raw, key)
+        # Restoring from the folder: only a backup listed there, by its name.
+        self.assertEqual(backup.auto_status()["files"][0]["made"], "2026-12-08T10:00:00")
+        self.add(77, note="after the folder backup")
+        backup.restore_auto(self.conn, {"name": names[0]})
+        self.assertNotIn("after the folder backup", [t["note"] for t in ledger.entries_between(self.conn, "2026-11-01", "2026-11-30")])
+        for bad in ({}, {"name": "../budgy.db"}, {"name": first["last_file"]}):
+            with self.assertRaisesRegex(db.ValidationError, "no longer in the folder"):
+                backup.restore_auto(self.conn, bad)
         # A folder that went away (a share not mounted) is said, and tried again later.
         backup.set_auto(self.conn, {"folder": target})
         shutil.rmtree(target)

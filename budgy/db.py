@@ -457,8 +457,9 @@ def db_path():
     return Path(os.environ.get("BUDGY_DB", DEFAULT_DB))
 
 
-def connect():
-    path = db_path()
+def connect(path=None):
+    """Budgy's database, or with `path` another one (a file being imported)."""
+    path = Path(path) if path else db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
@@ -471,10 +472,10 @@ def _columns(conn, table):
     return {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
 
 
-def init(seed=True):
+def init(seed=True, path=None):
     """Create or upgrade the tables. With seed, a brand-new database also gets
-    starter people, accounts, categories and places."""
-    conn = connect()
+    starter people, accounts, categories and places. `path`: another database (an import)."""
+    conn = connect(path)
     with conn:
         conn.executescript(SCHEMA)
         # Databases made by Budgy 0.1 have an accounts table without an owner.
@@ -1018,25 +1019,96 @@ def person_things(conn, person_id):
     return {t: n for t, n in counts.items() if n}
 
 
+def _forget_person(conn, person_id):
+    """What is kept about a person outside the tables they own: ids are reused, so a new person
+    must not inherit their start-up pick or their phone's address and state."""
+    conn.execute("UPDATE meta SET value = '' WHERE key = 'pref.start_who' AND value = ?", (str(person_id),))
+    conn.execute("DELETE FROM meta WHERE key IN (?, ?, ?, ?)",
+                 tuple(f"phone.{k}.{person_id}" for k in ("seen", "address", "has", "pushed")))
+
+
+def purge_person(conn, person_id):
+    """Delete a person and everything they own, inside the caller's transaction: their accounts with
+    every entry in them, income, commitments, holdings (bonds too), goals, usual day, reminders,
+    documents, categories and places. Money moved between their accounts and someone else's really
+    moved, so it is folded into the other account's starting balance (as deleting an account does).
+    Returns the stored names of their documents' files, for the caller to delete."""
+    accounts = [r[0] for r in conn.execute("SELECT id FROM accounts WHERE person_id = ?", (person_id,))]
+    mine = set(accounts)
+    marks = ",".join("?" * len(accounts)) or "NULL"
+    for r in conn.execute(
+            f"""SELECT account_id, to_account_id, amount_paise FROM transactions
+                WHERE kind = 'transfer' AND status = 'confirmed'
+                AND (account_id IN ({marks})) != (to_account_id IN ({marks}))""", accounts * 2).fetchall():
+        other, change = ((r["to_account_id"], r["amount_paise"]) if r["account_id"] in mine
+                         else (r["account_id"], -r["amount_paise"]))
+        conn.execute("UPDATE accounts SET opening_paise = opening_paise + ? WHERE id = ?", (change, other))
+    for table in ("people", "incomes", "commitments"):
+        column = "default_account_id" if table == "people" else "account_id"
+        conn.execute(f"UPDATE {table} SET {column} = NULL WHERE {column} IN ({marks})", accounts)
+    conn.execute("UPDATE transactions SET settles_id = NULL WHERE settles_id IS NOT NULL")   # unused since 0.6
+    conn.execute(f"DELETE FROM transactions WHERE account_id IN ({marks}) OR to_account_id IN ({marks})", accounts * 2)
+    conn.execute(f"DELETE FROM usual_items WHERE person_id = ? OR account_id IN ({marks})", (person_id, *accounts))
+    conn.execute("DELETE FROM bonds WHERE holding_id IN (SELECT id FROM holdings WHERE person_id = ?)", (person_id,))
+    for table in ("holdings", "commitments", "incomes", "goals", "reminders"):
+        conn.execute(f"DELETE FROM {table} WHERE person_id = ?", (person_id,))
+    files = [r[0] for r in conn.execute("SELECT stored FROM documents WHERE person_id = ?", (person_id,))]
+    conn.execute("DELETE FROM documents WHERE person_id = ?", (person_id,))
+    conn.execute("DELETE FROM accounts WHERE person_id = ?", (person_id,))
+    realign_categories(conn)   # nothing of anyone else's stays filed under theirs
+    conn.execute("DELETE FROM categories WHERE person_id = ?", (person_id,))
+    realign_places(conn)
+    conn.execute("DELETE FROM places WHERE person_id = ?", (person_id,))
+    conn.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM transaction_tags)")
+    _forget_person(conn, person_id)
+    # What their phone sent, still waiting in Review, names nobody now (voice.BOT).
+    conn.execute("UPDATE inbox SET sender_key = 'bot' WHERE sender_key = ?", (f"person:{person_id}",))
+    conn.execute("DELETE FROM people WHERE id = ?", (person_id,))
+    return files
+
+
 def remove_person(conn, person_id, data):
-    """Remove a person, handing everything they own (accounts and so their entries, income,
-    commitments, holdings, goals, usual day, reminders, documents, categories, places) to `into`.
-    Nothing is deleted; categories with a name `into` already has join theirs."""
+    """Remove a person. `things` = "hand" (the default) hands everything they own (accounts and so
+    their entries, income, commitments, holdings, goals, usual day, reminders, documents,
+    categories, places) to `into`, deleting nothing; categories with a name `into` already has join
+    theirs. "delete" deletes it all with them (purge_person); Prefs offers an export first."""
     row = conn.execute("SELECT name FROM people WHERE id = ?", (person_id,)).fetchone()
     if not row:
         return None
     if conn.execute("SELECT COUNT(*) FROM people").fetchone()[0] == 1:
         raise ValidationError("Budgy needs at least one person.")
-    into = clean_ref(conn, "people", as_object(data).get("into"), "Choose who takes over their things.")
-    if into == person_id:
-        raise ValidationError("Choose someone else to take over their things.")
+    data = as_object(data)
+    how = clean_choice(data.get("things") or "hand", ("hand", "delete"), "Choose whether their things change hands or go with them.")
+    into = None
+    if how == "delete":
+        with conn:
+            files = purge_person(conn, person_id)
+        from . import documents  # imports db, so not at the top
+        for name in files:
+            (documents.folder() / name).unlink(missing_ok=True)
+    else:
+        into = clean_ref(conn, "people", data.get("into"), "Choose who takes over their things.")
+        if into == person_id:
+            raise ValidationError("Choose someone else to take over their things.")
+        _hand_over(conn, person_id, row["name"], into)
+    from . import connections  # imports db, so not at the top
+    for key in ("kite", "groww"):
+        if str(connections.get(key, "person_id") or "") == str(person_id):
+            connections.put(key, person_id=into)   # None: the first person, as before one was picked
+    links = connections.get("phone_links", "keys") or {}
+    if str(person_id) in links:
+        connections.put("phone_links", keys={k: v for k, v in links.items() if k != str(person_id)})
+    return {"removed": True, "into": into}
+
+
+def _hand_over(conn, person_id, name, into):
     with conn:
         # Two incomes with the same label from the same month cannot share an owner; keep both apart.
         conn.execute(
             """UPDATE incomes SET label = substr(label || ' (' || ? || ')', 1, 40)
                WHERE person_id = ? AND EXISTS (
                    SELECT 1 FROM incomes o WHERE o.person_id = ? AND o.label = incomes.label
-                   AND o.effective_from = incomes.effective_from)""", (row["name"], person_id, into))
+                   AND o.effective_from = incomes.effective_from)""", (name, person_id, into))
         for table in PERSON_TABLES:
             conn.execute(f"UPDATE {table} SET person_id = ? WHERE person_id = ?", (into, person_id))
         # Their categories: ones the other person lacks move over; the rest join theirs of the same name.
@@ -1051,15 +1123,10 @@ def remove_person(conn, person_id, data):
                      (into, person_id, into))
         realign_places(conn)
         conn.execute("DELETE FROM places WHERE person_id = ?", (person_id,))
-        conn.execute("UPDATE meta SET value = '' WHERE key = 'pref.start_who' AND value = ?", (str(person_id),))
+        _forget_person(conn, person_id)
         # What their phone sent (voice.PHONE): ids are reused, so a new person must not inherit it.
         conn.execute("UPDATE inbox SET sender_key = ? WHERE sender_key = ?", (f"person:{into}", f"person:{person_id}"))
         conn.execute("DELETE FROM people WHERE id = ?", (person_id,))
-    from . import connections  # imports db, so not at the top
-    for key in ("kite", "groww"):
-        if str(connections.get(key, "person_id") or "") == str(person_id):
-            connections.put(key, person_id=into)
-    return True
 
 
 def today():
