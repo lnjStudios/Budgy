@@ -6,11 +6,27 @@ Dates are ISO strings (YYYY-MM-DD) in local time; months are YYYY-MM.
 
 import math
 import os
+import shutil
 import sqlite3
+import sys
 from datetime import date, datetime
 from pathlib import Path
 
-DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+
+def data_folder():
+    """Where this system keeps a program's data for one user, away from the code."""
+    home = Path.home()
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+    elif sys.platform == "darwin":
+        base = home / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share")
+    return base / "budgy"
+
+
+DATA_DIR = data_folder()
+OLD_DATA_DIR = Path(__file__).resolve().parent.parent / "data"   # up to 0.2: beside the code
 DEFAULT_DB = DATA_DIR / "budgy.db"
 DEMO_DB = DATA_DIR / "demo.db"
 
@@ -455,6 +471,35 @@ class ValidationError(ValueError):
 
 def db_path():
     return Path(os.environ.get("BUDGY_DB", DEFAULT_DB))
+
+
+def bring_over(old=None, new=None):
+    """Copy the data kept beside the code (up to 0.2) into the user's data folder, once: only while
+    there is no database there yet. The old folder is left as it was. True when it copied.
+    Nothing may be using the old database; `server.serve` takes the port first."""
+    old, new = Path(old or OLD_DATA_DIR), Path(new or DATA_DIR)
+    name = DEFAULT_DB.name
+    if not (old / name).is_file() or (new / name).exists():
+        return False
+    aside = new / ".bringing"
+    shutil.rmtree(aside, ignore_errors=True)
+    aside.mkdir(parents=True)
+    for item in old.glob(f"{DEFAULT_DB.stem}*"):
+        if item.name in (name, f"{name}-wal", f"{name}-shm"):
+            continue
+        (shutil.copytree if item.is_dir() else shutil.copy2)(item, aside / item.name)
+    source, copy = sqlite3.connect(old / name), sqlite3.connect(aside / name)
+    try:
+        source.backup(copy)   # with whatever its -wal still held
+    finally:
+        source.close()
+        copy.close()
+    # The database goes last: until it is there, a copy cut short starts again.
+    for item in sorted(aside.iterdir(), key=lambda p: p.name == name):
+        if not (new / item.name).exists():
+            item.rename(new / item.name)
+    shutil.rmtree(aside)
+    return True
 
 
 def connect(path=None):

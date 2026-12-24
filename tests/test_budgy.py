@@ -1,17 +1,21 @@
 """Run with:  uv run python -m unittest discover -s tests"""
 
 import base64
+import contextlib
 import hashlib
+import io
 import re
 import os
 import shutil
 import tempfile
+import threading
 import unittest
 from datetime import date, datetime
+from unittest import mock
 
 os.environ["BUDGY_DB"] = os.path.join(tempfile.mkdtemp(), "test.db")
 
-from budgy import ai, bonds, cas, connections, db, demo, documents, goals, groww, health, income, kite, ledger, phone, prompts, reminders, sources, telegram, usual, voice, wealth  # noqa: E402
+from budgy import ai, bonds, cas, connections, db, demo, documents, goals, groww, health, income, kite, ledger, phone, prompts, reminders, server, sources, telegram, usual, voice, wealth  # noqa: E402
 import json  # noqa: E402
 
 
@@ -2163,6 +2167,48 @@ class BudgyTest(unittest.TestCase):
         self.conn = db.connect()
         accounts = ledger.accounts(self.conn)
         self.assertEqual([(a["name"], a["person"]) for a in accounts], [("Old bank", "Me")])
+
+    def test_a_second_budgy_only_opens_the_page(self):
+        httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        port = httpd.server_address[1]
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            with mock.patch.object(server, "_open_browser") as opened, mock.patch.object(db, "init") as init, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                server.serve("0.0.0.0", port, browser=True)
+                opened.assert_called_once_with(f"http://127.0.0.1:{port}")
+                server.serve(port=port)                                  # without --open
+                opened.assert_called_once()
+                init.assert_not_called()                                 # the running one's data is left alone
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+        self.assertFalse(server._running("127.0.0.1", port))
+
+    def test_data_beside_the_code_is_brought_over_once(self):
+        old, new = (db.Path(tempfile.mkdtemp()) for _ in range(2))
+        self.assertFalse(db.bring_over(old, new))                       # nothing there: a new user
+        live = db.connect(old / "budgy.db")                             # still open, so its rows sit in the -wal
+        live.executescript("CREATE TABLE t (x); INSERT INTO t VALUES (7);")
+        (old / "budgy-documents").mkdir()
+        (old / "budgy-documents" / "a.pdf").write_bytes(b"bill")
+        (old / "budgy.secrets.json").write_text("{}")
+        (old / "budgy.secrets.json").chmod(0o600)
+        (old / "demo.db").write_bytes(b"")
+        (new / "backups").mkdir()                                       # the backups were always here
+        self.assertTrue(db.bring_over(old, new))
+        live.close()
+        self.assertEqual({p.name for p in new.iterdir()}, {"backups", "budgy.db", "budgy-documents", "budgy.secrets.json"})
+        self.assertEqual((new / "budgy-documents" / "a.pdf").read_bytes(), b"bill")
+        self.assertEqual((new / "budgy.secrets.json").stat().st_mode & 0o777, 0o600)
+        conn = db.connect(new / "budgy.db")
+        self.assertEqual(conn.execute("SELECT x FROM t").fetchone()[0], 7)
+        conn.execute("INSERT INTO t VALUES (8)")
+        conn.commit()
+        self.assertFalse(db.bring_over(old, new))                       # never over newer data
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM t").fetchone()[0], 2)
+        conn.close()
+        self.assertTrue((old / "budgy.db").exists())
 
     def test_demo_builds_and_leaves_real_data_alone(self):
         real = os.environ["BUDGY_DB"]

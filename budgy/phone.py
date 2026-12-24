@@ -364,7 +364,7 @@ def mdr_file():
     """The MacroDroid export kept as data/<db>-content/Budgy.mdr."""
     path = db.sibling_path(CONTENT) / MDR_NAME
     if not path.is_file():
-        raise ValidationError(f"Put your MacroDroid export in data/{path.parent.name} as {MDR_NAME} first.")
+        raise ValidationError(f"Put your MacroDroid export in {path.parent} as {MDR_NAME} first.")
     return path
 
 

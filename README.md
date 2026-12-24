@@ -40,12 +40,28 @@ And everything else a household runs on: as many people as your family has, as m
 
 ## Quick start
 
+### Install it (Linux)
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/lnjStudios/Budgy/main/install.sh | sh
+```
+
+No root needed. It gets [uv](https://docs.astral.sh/uv/) if you don't have it, installs Budgy for your user, puts it in your app menu (click to open, right-click to stop) and asks whether to start it at login. Run it again to update.
+
+To remove it, run the same line ending in `| sh -s -- --uninstall`. Your data stays in `~/.local/share/budgy/`.
+
+### Or clone it (the usual way)
+
+Needs git and [uv](https://docs.astral.sh/uv/).
+
 ```bash
 git clone https://github.com/lnjStudios/Budgy.git budgy && cd budgy
 uv sync
 uv run budgy --demo     # a made-up two-person household  ->  http://127.0.0.1:8766
 uv run budgy            # your own data                    ->  http://127.0.0.1:8765
 ```
+
+Add `--open` to open the page in your browser too. If Budgy is already running, that's all it does.
 The demo is rebuilt on every start and never touches your data, so both can run side by side.
 
 ### Requirements
@@ -99,7 +115,7 @@ Start with the demo: every screen works on made-up data. Then check the parts th
 
 - **Brokers are read-only, in code.** Kite and Groww requests go through an allow-list of read endpoints (holdings, prices, login). Order, GTT, margin and funds endpoints can't be called.
 - **Telegram is fenced to one chat.** Budgy logs in as you, so every request Telethon makes is checked first. Budgy can read the one chat you picked, download what's posted there and reply in it. It never lists your chats or contacts.
-- **Keys are write-only.** API keys live in `data/budgy.secrets.json` (owner-only permissions) and no API route ever sends them back to the browser.
+- **Keys are write-only.** API keys live in `budgy.secrets.json` in your data folder (owner-only permissions) and no API route ever sends them back to the browser.
 - **Your files stay files.** Bank statements and CAS PDFs are read on your machine, not by a model, and their passwords are never stored.
 
 ## A tour
@@ -202,6 +218,8 @@ This adds another layer to Budgy to make it fool-proof & AI-safe.
 
 ### Run it as a service
 
+The installer sets this up for you. On a server, also run `loginctl enable-linger` so it keeps running when you're logged out. From a clone of the code instead:
+
 ```ini
 # ~/.config/systemd/user/budgy.service
 [Unit]
@@ -237,16 +255,16 @@ Budgy listens on `127.0.0.1` only. **It has no login**, so expose it only to a n
 
 ### Your data
 
-Everything lives in `data/`, next to the code, and is git-ignored:
+Everything lives in one folder of your own, away from the code: `~/.local/share/budgy/` on Linux, `%LOCALAPPDATA%\budgy\` on Windows, `~/Library/Application Support/budgy/` on macOS. (Up to 0.2 it was `data/` beside the code; Budgy copies that over the first time it starts, and leaves the old folder alone.)
 
 | Path                            | What                                                                |
 | ------------------------------- | ------------------------------------------------------------------- |
-| `data/budgy.db`               | The database: every entry, plan, holding and setting                |
-| `data/budgy-documents/`       | Bills, statements, reports, tax papers                              |
-| `data/budgy-voice/`           | Voice notes not yet cleared (kept 30 days after you deal with them) |
-| `data/budgy-snapshots/`       | Copies taken before each file drop, kept a week                     |
-| `data/budgy.secrets.json`     | API keys and the backup key (owner-only)                            |
-| `data/budgy.telegram.session` | The Telegram login                                                  |
+| `budgy.db`                    | The database: every entry, plan, holding and setting                |
+| `budgy-documents/`            | Bills, statements, reports, tax papers                              |
+| `budgy-voice/`                | Voice notes not yet cleared (kept 30 days after you deal with them) |
+| `budgy-snapshots/`            | Copies taken before each file drop, kept a week                     |
+| `budgy.secrets.json`          | API keys and the backup key (owner-only)                            |
+| `budgy.telegram.session`      | The Telegram login                                                  |
 
 Set `BUDGY_DB=/path/to/budgy.db` to keep it somewhere else. The other files follow the database's name and folder.
 
@@ -280,7 +298,7 @@ Nothing else, and no analytics. Without keys, Budgy makes no outside requests at
 ## Development
 
 ```bash
-uv run python -m unittest discover -s tests    # never touches data/
+uv run python -m unittest discover -s tests    # never touches your data
 uv run budgy --demo                             # click through on made-up data
 ```
 

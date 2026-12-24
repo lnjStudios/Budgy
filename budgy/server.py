@@ -6,9 +6,14 @@ handler gets the request and returns (status, payload).
 
 import base64
 import json
+import os
 import re
+import socket
+import sys
 import threading
 import time
+import webbrowser
+from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
@@ -578,21 +583,63 @@ def _auto_backup():
         time.sleep(3600)
 
 
-def serve(host="127.0.0.1", port=8765, demo=False):
+def _running(host, port):
+    """Whether a Budgy already answers there (anything else on the port does not count)."""
+    conn = HTTPConnection(host, port, timeout=2)
+    try:
+        conn.request("GET", "/")
+        return b"<title>Budgy</title>" in conn.getresponse().read(4096)
+    except (OSError, HTTPException):
+        return False
+    finally:
+        conn.close()
+
+
+def _open_browser(url):
+    """The page in the default browser; nothing on a Linux with no screen (over SSH, a server)."""
+    if sys.platform == "linux" and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return
+    threading.Thread(target=webbrowser.open, args=(url,)).start()   # some browsers hold the call
+
+
+def _tell_systemd():
+    """Under a Type=notify service (install.sh): Budgy is up, so `systemctl start` can return and
+    the menu icon can open the page. Anywhere else, nothing."""
+    where = os.environ.pop("NOTIFY_SOCKET", "")
+    if where:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+            s.sendto(b"READY=1", "\0" + where[1:] if where.startswith("@") else where)
+
+
+def serve(host="127.0.0.1", port=8765, demo=False, browser=False):
+    here = "127.0.0.1" if host == "0.0.0.0" else host   # where this machine itself reaches it
+    # The port first: a second Budgy stops here, before it touches the data of the one running.
+    if _running(here, port):
+        print(f"Budgy is already running at http://{here}:{port}")
+        if browser:
+            _open_browser(f"http://{here}:{port}")
+        return
+    try:
+        httpd = ThreadingHTTPServer((host, port), Handler)
+    except OSError as exc:
+        sys.exit(f"Budgy cannot use port {port} ({exc.strerror}). Try another: --port {port + 10}")
     if demo:
         from . import demo as demo_data
         demo_data.build()
         print("Demo mode: made-up data, rebuilt on every start. Your own data is untouched.")
     else:
+        if "BUDGY_DB" not in os.environ and db.bring_over():
+            print(f"Your data now lives in {db.DATA_DIR}. The old copy in {db.OLD_DATA_DIR} is no longer used.")
         db.init()
-    httpd = ThreadingHTTPServer((host, port), Handler)
-    if not demo:   # only once the port is ours: a second Budgy must not read the chat too
         threading.Thread(target=_poll, daemon=True).start()
         _phone_port()
         threading.Thread(target=_push_phones, daemon=True).start()
         threading.Thread(target=_auto_backup, daemon=True).start()
     print(f"Budgy is running at http://{host}:{port}  (Ctrl+C to stop)")
     print(f"Database: {db.db_path()}")
+    _tell_systemd()
+    if browser:
+        _open_browser(f"http://{here}:{port}")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

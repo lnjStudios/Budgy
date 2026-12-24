@@ -58,9 +58,9 @@ Budgy did not make it. What is there now is saved first as a zip next to the dat
 
 By hand: open the zip with 7-Zip and the recovery key (on Linux: 7z x <this file>, from
 the 7zip or p7zip-full package; the plain unzip command cannot open it). Then, with
-Budgy stopped, copy budgy.db to data/budgy.db, documents/ to
-data/budgy-documents/ and voice/ to data/budgy-voice/, then start Budgy; it upgrades
-an older database by itself.
+Budgy stopped, put them in Budgy's data folder (it prints "Database: ..." as it starts;
+on Linux ~/.local/share/budgy): budgy.db as it is, documents/ as budgy-documents/ and
+voice/ as budgy-voice/. Then start Budgy; it upgrades an older database by itself.
 """
 
 
@@ -137,7 +137,7 @@ _auto_lock = threading.Lock()
 
 
 def default_folder():
-    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "budgy" / "backups"
+    return db.data_folder() / "backups"
 
 
 def _settings():

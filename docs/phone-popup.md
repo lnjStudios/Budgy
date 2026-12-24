@@ -46,7 +46,7 @@ The bot needs somewhere to post, and Budgy must read the same place, so popups n
 
 ## 2. Import the macros
 
-1. Keep your MacroDroid export as `data/budgy-content/Budgy.mdr`.
+1. Keep your MacroDroid export as `budgy-content/Budgy.mdr` in Budgy's data folder (`~/.local/share/budgy/`).
 2. In Budgy: **Prefs > Automation > Automate Phone > Set up MacroDroid**. Scan its QR on the phone (or
    Download here) and import the file in MacroDroid. Budgy refreshes the form scene in it on every
    download: the page loader, and the scene's colour (`#22262E`, the page's, which MacroDroid paints the
