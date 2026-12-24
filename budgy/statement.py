@@ -11,8 +11,10 @@ review. `review()` pairs them with the entries on that account, worked out fresh
             Wealth too when that is where the entry came from
   new       only the bank has it: add it, link it to an entry, or leave it out
 and the entries no row claims ("only in Budgy"): keep, move to another account, or delete.
-Only the same day is ever paired by itself; an entry for the same amount a day or two off is
-pointed out (`near`) and the row waits for a word.
+Only the same day is ever paired by itself; an entry for the same amount a day or two off, or a
+debt entry with the same person for any amount, is pointed out (`near`) and the row waits for a word.
+Someone paying back more than is open never blocks a merge: the part beyond it (`extra`) becomes an
+entry of its own, owed the other way, once the owner has said yes to the row.
 
 Choices are kept with the review as they are made; nothing in Spend changes until `merge()`,
 which writes everything or nothing. Merged rows stay, linked to their entries
@@ -272,7 +274,8 @@ def _made_in_wealth(t):
 
 def _pair(rows, entries, account_id, past):
     """{row id: (state, [entry ids], why)} for the rows an entry was found for, all on the row's own
-    day, and {row id: entry id} for those left with the same amount a day or two off. `entries`
+    day, and {row id: entry id} for those left with the same amount (or the same person's debt entry,
+    whatever its amount) a day or two off. `entries`
     are the owner's, on any account of theirs, not yet claimed by an earlier statement."""
     here = [t for t in entries if _effect(t, account_id)]
     free = {t["id"]: t for t in here}
@@ -294,8 +297,14 @@ def _pair(rows, entries, account_id, past):
             seen.setdefault(_who(r), []).append(twins[0])
     usual = {who: _usual(ts) for who, ts in seen.items()}
 
+    def with_them(r, t):
+        return t["kind"] in ledger.DEBT_KINDS and _same_person(r["payee"], t["person"] or "")
+
     def fits(r, t):
-        """1: the category this payee usually is, -1: another one, 0: cannot say."""
+        """1: the category this payee usually is, or the person of a debt entry, -1: another
+        category, 0: cannot say."""
+        if with_them(r, t):
+            return 1
         want = usual.get(_who(r))
         if not want or t["kind"] != "expense":
             return 0
@@ -358,12 +367,18 @@ def _pair(rows, entries, account_id, past):
             if off <= NEAR_SHARE or (fit > 0 and off <= 0.7):
                 near.append((1 + off * 4 - fit, r["id"], t["id"], r, t, "conflict", "amount"))
     best(near)
-    # 5. Another day, the same amount: never paired, only pointed out.
-    maybe = sorted((_apart(r["day"], t["day"]) * 2 - fits(r, t), r["id"], t["id"]) for r in left() for t in free.values()
-                   if r["day"] != t["day"] and _effect(t, account_id) == r["amount_paise"]
-                   and _apart(r["day"], t["day"]) <= (NEAR_DAYS if fits(r, t) else 1) and fits(r, t) >= 0)
+    # 5. Another day, the same amount or the same person: never paired, only pointed out.
+    maybe = []
+    for r in left():
+        for t in free.values():
+            mine, apart, fit = _effect(t, account_id), _apart(r["day"], t["day"]), fits(r, t)
+            if not apart or apart > (NEAR_DAYS if fit else 1) or fit < 0 or mine * r["amount_paise"] <= 0:
+                continue
+            if mine == r["amount_paise"] or with_them(r, t):
+                maybe.append((mine != r["amount_paise"], apart * 2 - fit, r["id"], t["id"]))
+    maybe.sort()
     nearby = {}
-    for _, rid, tid in maybe:
+    for _, _, rid, tid in maybe:
         if rid not in nearby and tid not in nearby.values():
             nearby[rid] = tid
     return out, nearby
@@ -425,10 +440,14 @@ class _Fill:
                 return done(f"{'To' if out else 'From'} {other['name']}", kind="transfer", account_id=ends[0], to_account_id=ends[1], note="")
         owed = next((d for d in self.debtors if any(_same_person(n, d) for n in names)), None)
         if owed:
-            left = sum(d["left_paise"] for d in self.open if d["kind"] == "lent" and d["person"].lower() == owed.lower()
+            # Paying back what is open is sure enough; anything else with them is asked.
+            way = "borrowed" if out else "lent"
+            left = sum(d["left_paise"] for d in self.open if d["kind"] == way and d["person"].lower() == owed.lower()
                        and d["owner_id"] == self.account["person_id"])
-            said = f"; {ledger._inr(left)} is open with them" if not out and left < r["amount_paise"] else ""
-            return done(f"Looks like {owed}; check which way{said}", ready=False, kind="lent" if out else "repaid", person=owed, note="")
+            if out and not left:
+                return done(f"Is this {owed}, and what was it for?", ready=False, kind="lent", person=owed, note="")
+            return done(f"Did {'you pay ' + owed if out else owed + ' pay you'} back? {ledger._inr(left)} is open with them",
+                        ready=abs(r["amount_paise"]) <= left, kind="returned" if out else "repaid", person=owed, note="")
         before = self.past.get(_who(r), [])
         category = _usual(before) if out else None
         if category:
@@ -460,15 +479,18 @@ class _Fill:
 # ---------- the review ----------
 
 def _claimable(conn, statement, account):
-    """The owner's entries around the statement's days that no merged statement has claimed."""
+    """The owner's entries, on any account, in the statement's months (and a little around it) that no
+    merged statement has claimed: this account's own, or for an entry on another account, any."""
     rows = conn.execute(
         ledger._SELECT + """ WHERE t.status = 'confirmed' AND t.day BETWEEN ? AND ?
             AND (a.person_id = ? OR a2.person_id = ?)
             AND NOT EXISTS (SELECT 1 FROM statement_links l JOIN statement_rows r ON r.id = l.row_id
-                            JOIN statements s ON s.id = r.statement_id WHERE l.transaction_id = t.id AND s.account_id = ?)
+                            JOIN statements s ON s.id = r.statement_id WHERE l.transaction_id = t.id
+                            AND (s.account_id = ? OR (t.kind != 'transfer' AND t.account_id != ?)))
             ORDER BY t.day, t.id""",
-        (_shift(statement["first"], -NEAR_DAYS), _shift(statement["last"], NEAR_DAYS),
-         account["person_id"], account["person_id"], account["id"])).fetchall()
+        (min(_shift(statement["first"], -NEAR_DAYS), statement["first"][:7] + "-01"),
+         max(_shift(statement["last"], NEAR_DAYS), statement["last"][:7] + "-31"),
+         account["person_id"], account["person_id"], account["id"], account["id"])).fetchall()
     return ledger._with_tags(conn, rows)
 
 
@@ -559,12 +581,12 @@ def review(conn, statement_id):
     for r in rows:
         state, ids, why = paired.get(r["id"], ("new", [], ""))
         r["state"], r["entries"], r["why"] = state, [by_id[i] for i in ids], why
-        r["fill"], r["near"], r["stuck"] = fill(r), nearby.get(r["id"]), ""
+        r["fill"], r["near"], r["stuck"], r["blocked"] = fill(r), nearby.get(r["id"]), "", False
         if state == "conflict":
             try:
                 _take_bank(conn, r["entries"], r, s["account_id"], check=True)
             except ValidationError as err:
-                r["stuck"] = str(err)                  # why the bank's cannot be taken
+                r["stuck"], r["blocked"] = str(err), True        # why the bank's cannot be taken
         r["chosen"] = bool(choices[r["id"]])
         r["choice"] = choices[r["id"]] or _default(r, ids)
         claimed.update(ids)
@@ -577,25 +599,34 @@ def review(conn, statement_id):
             "day", "amount_paise", "kind", "account_id", "category_id", "person", "note"))), None)
         only.append({**t, "twin": bool(twin), "choice": chosen_entries.get(str(t["id"])) or {"do": "keep"}})
 
-    # A pay-back the merge would refuse (more back than is open with that person) waits for a word.
+    # Paid back more than is open with that person: the rest is owed the other way, but only on a yes.
+    extra = _extra(conn, rows, only)
     for r in rows:
-        r["overpaid"] = None
-    for rid, why in _overpaid(conn, rows, only).items():
-        next(r for r in rows if r["id"] == rid)["overpaid"] = why
+        r["extra"] = extra.get(r["id"])
+        if r["extra"] and not r["chosen"]:
+            r["choice"], x = None, r["extra"]
+            r["stuck"] = (f"{x['person']} paid {ledger._inr(x['paise'])} more than you lent" if x["kind"] == "borrowed"
+                          else f"{ledger._inr(x['paise'])} more than you owe {x['person']}")
+            r["extra"] = None
 
     now = next((b["balance_paise"] for b in ledger.balances(conn, s["last"]) if b["id"] == s["account_id"]), 0)
     newer = conn.execute("SELECT 1 FROM statements WHERE account_id = ? AND merged_at IS NOT NULL AND last > ?",
                          (s["account_id"], s["last"])).fetchone()
-    s.update(rows=rows, only=only, unresolved=sum(1 for r in rows if not r["choice"] or r["overpaid"]), now_paise=now,
+    # What else a row could be paired with by hand: entries outside the statement's days, and those on
+    # other accounts (cash, a wallet) that may really have been paid from this one.
+    around = [t for t in entries if t["id"] not in claimed and (not s["first"] <= t["day"] <= s["last"] if _effect(t, s["account_id"])
+                                                                else t["kind"] != "transfer" and t["account_id"] != s["account_id"])]
+    s.update(rows=rows, only=only, around=around, unresolved=sum(1 for r in rows if not r["choice"]), now_paise=now,
              after_paise=now + sum(_change(r, by_id, s["account_id"]) for r in rows)
              - sum(_effect(t, s["account_id"]) for t in only if t["choice"]["do"] != "keep"),
              newer=bool(newer))
     return s
 
 
-def _overpaid(conn, rows, only):
-    """Rows whose choice would leave someone paid back more than was lent or borrowed, so that
-    `ledger.check_pools` would refuse the merge: {row id: {said, person, why}}. Worked out on paper,
+def _extra(conn, rows, only):
+    """The part of each row's pay-back beyond what is open with that person, which
+    `ledger.check_pools` would refuse: {row id: {paise, kind, person}}, `kind` being the entry it
+    becomes instead (they paid too much: borrowed, you owe it; you did: lent). Worked out on paper,
     nothing written."""
     owners = {a["id"]: a["person_id"] for a in ledger.accounts(conn)}
 
@@ -644,15 +675,22 @@ def _overpaid(conn, rows, only):
 
     out = {}
     for key, (owed, back) in pools.items():
-        if back <= owed:
-            continue
-        name, inr = names[key], ledger._inr
-        for row, paise in grew.get(key, []):
-            left = max(owed - (back - paise), 0)
-            said = f"Only {inr(left)} open with {name}" if key[1] == "lent" else f"You owe {name} only {inr(left)}"
-            out[row] = {"said": said, "person": name, "why": f"{said}: {inr(owed)} {key[1]}, {inr(back - paise)} paid back already, so "
-                        f"{inr(paise)} back is too much. Make it something else, leave it out, or fix {name}'s entries in Money owed."}
+        over = back - owed
+        for row, paise in reversed(grew.get(key, [])):       # the latest payment is the one too many
+            if over <= 0:
+                break
+            out[row] = {"paise": min(over, paise), "kind": "borrowed" if key[1] == "lent" else "lent", "person": names[key]}
+            over -= paise
     return out
+
+
+def _parts(entry, extra):
+    """An entry as the form sends it, and the part beyond what was open as one of its own."""
+    if not extra:
+        return [entry]
+    main = db.to_paise(entry.get("amount")) - extra["paise"]
+    rest = {**entry, "kind": extra["kind"], "amount": extra["paise"] / 100, "note": entry.get("note") or "Paid back more than was open"}
+    return ([{**entry, "amount": main / 100}] if main else []) + [rest]
 
 
 def _change(r, by_id, account_id):
@@ -783,20 +821,29 @@ def merge(conn, statement_id, data=None):
     counts = Counter()
     with conn:
         for r in v["rows"]:
-            c, was, ids = r["choice"], None, r["choice"].get("entries", [])
+            c, was, ids = r["choice"], None, list(r["choice"].get("entries", []))
+            extra, new = r["extra"], []
             if c["do"] in ("bank", "edit"):
                 old = [ledger.get_transaction(conn, i) for i in ids]
                 if c["do"] == "bank":
-                    _take_bank(conn, old, r, account_id)
+                    beyond = extra["paise"] if extra else 0
+                    _take_bank(conn, old, {**r, "amount_paise": r["amount_paise"] - (beyond if r["amount_paise"] > 0 else -beyond)}, account_id)
+                    if extra:
+                        new = [{"kind": extra["kind"], "amount": beyond / 100, "day": r["day"], "account_id": account_id,
+                                "person": extra["person"], "note": "Paid back more than was open"}]
                 else:
-                    ledger._write(conn, ids[0], ledger._clean_transaction(conn, {**_as_data(old[0]), **c["entry"]}, ids[0]))
+                    first, *new = _parts({**_as_data(old[0]), **c["entry"]}, extra)
+                    ledger._write(conn, ids[0], ledger._clean_transaction(conn, first, ids[0]))
                 was = " + ".join(map(_brief, old))
             elif c["do"] == "add":
-                ids = [ledger.insert_transaction(conn, ledger._clean_transaction(conn, {
-                    **c["entry"], "source": "statement", "source_ref": f"statement:{account_id}:{r['key']}", "raw_text": r["text"]}))]
-                if c["entry"].get("income_id"):
-                    _credited(conn, c["entry"]["income_id"], r, ids[0])
-            elif c["do"] == "bond":
+                new = _parts(c["entry"], extra)
+            for e in new:
+                ref = f"statement:{account_id}:{r['key']}" + (":extra" if extra and e is new[-1] else "")
+                ids.append(ledger.insert_transaction(conn, ledger._clean_transaction(conn, {
+                    **e, "source": "statement", "source_ref": ref, "raw_text": r["text"]})))
+            if c["do"] == "add" and c["entry"].get("income_id"):
+                _credited(conn, c["entry"]["income_id"], r, ids[0])
+            if c["do"] == "bond":
                 b = dict(conn.execute("SELECT * FROM bonds WHERE id = ?", (c["bond_id"],)).fetchone())
                 if b["purchase_entry_id"]:
                     raise ValidationError(f"What {b['name']} cost is already in Spend; link the row to that entry instead.")

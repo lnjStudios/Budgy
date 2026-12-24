@@ -182,17 +182,20 @@ export function wide() {
 
 // ---------- an information sheet ----------
 
-// The same dialog as the form sheet, holding help text instead of fields.
-export function openInfo(title, ...content) {
+// The same dialog as the form sheet, holding whatever is given: a panel of choices, or help text.
+export function openPanel(title, ...content) {
   const dialog = $("sheet");
   dialog.replaceChildren(
     el("div", { class: "sheet-head" },
       el("h2", { id: "sheet-title", text: title }),
       el("button", { type: "button", class: "icon-btn", "aria-label": "Close", onclick: () => dialog.close() }, icon("close"))),
-    ...content.flat(Infinity).filter((c) => c != null && c !== false && c !== ""),
-    el("div", { class: "sheet-actions" },
-      el("button", { type: "button", class: "btn primary", onclick: () => dialog.close() }, "Got it")));
+    ...content.flat(Infinity).filter((c) => c != null && c !== false && c !== ""));
   if (!dialog.open) dialog.showModal();
+}
+
+export function openInfo(title, ...content) {
+  openPanel(title, ...content, el("div", { class: "sheet-actions" },
+    el("button", { type: "button", class: "btn primary", onclick: () => $("sheet").close() }, "Got it")));
 }
 
 // ---------- tag field ----------

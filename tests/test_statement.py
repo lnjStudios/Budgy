@@ -328,19 +328,77 @@ class StatementTest(unittest.TestCase):
         self.assertEqual((v["seen"], len(v["rows"]), v["only"]), (2, 1, []))
         self.assertEqual(v["rows"][0]["choice"]["entry"]["category_id"], self.cat["Grocery"])
 
-    def test_a_payback_beyond_what_is_open_waits_for_a_word(self):
-        self.add(20, day="2026-12-01", kind="lent", person="Deva", category_id=None)
-        v = self.open([self.pay(6, "Deva", 22000, "deva")])
-        self.assertIn("₹20 is open with them", v["rows"][0]["fill"]["why"])
-        v = statement.choose(self.conn, v["id"], {"rows": {
-            str(v["rows"][0]["id"]): {"do": "add", "entry": {**v["rows"][0]["fill"]["entry"], "kind": "repaid", "person": "Deva"}}}})
+    def debt(self, amount, kind, day, person="Soma"):
+        return self.add(amount, day=day, kind=kind, person=person, category_id=None)
+
+    def debts(self, person="Soma"):
+        return [(t["kind"], t["day"], t["amount_paise"]) for t in self.conn.execute(
+            "SELECT * FROM transactions WHERE person = ? ORDER BY id", (person,))]
+
+    def test_a_payback_logged_on_another_day_for_less_is_pointed_out(self):
+        self.debt(2300.40, "lent", "2026-12-01")
+        logged = self.debt(2300.40, "repaid", "2026-12-07")
+        v = self.open([self.pay(6, "SOMA SPECIALITI", 336700, "soma@x")])
         r = v["rows"][0]
-        self.assertEqual((v["unresolved"], r["overpaid"]["said"], r["overpaid"]["person"]), (1, "Only ₹20 open with Deva", "Deva"))
-        with self.assertRaisesRegex(db.ValidationError, "1 row is still to resolve"):
-            statement.merge(self.conn, v["id"])
-        v = statement.choose(self.conn, v["id"], {"rows": {str(r["id"]): {"do": "add", "entry": {**r["fill"]["entry"], "kind": "income",
-                                                                                                    "category_id": self.cat["Salary"]}}}})
-        self.assertEqual((v["unresolved"], v["rows"][0]["overpaid"]), (0, None))
+        self.assertEqual((r["near"], r["choice"], v["unresolved"]), (logged, None, 1))
+        v = statement.choose(self.conn, v["id"], {"rows": {str(r["id"]): {"do": "bank", "entries": [logged]}}})
+        self.assertEqual((v["unresolved"], v["rows"][0]["extra"]), (0, {"paise": 106660, "kind": "borrowed", "person": "Soma"}))
+        after = v["after_paise"]
+        statement.merge(self.conn, v["id"], {"fix_balance": False})
+        self.assertEqual(self.balance(), after)
+        self.assertEqual(self.debts(), [("lent", "2026-12-01", 230040), ("repaid", "2026-12-06", 230040), ("borrowed", "2026-12-06", 106660)])
+        self.assertEqual(len(statement.listing(self.conn)["history"][0]["rows"][0]["entries"]), 2)
+
+    def test_a_payback_just_after_the_statement_is_pointed_out(self):
+        self.debt(100, "lent", "2026-12-01")
+        logged = self.debt(100, "repaid", "2026-12-17")
+        v = self.open([self.pay(16, "Soma", 10000, "soma@x")])
+        self.assertEqual((v["rows"][0]["near"], [t["id"] for t in v["around"]], v["only"][0]["kind"]), (logged, [logged], "lent"))
+
+    def test_a_cash_entry_and_one_from_early_in_the_month_can_be_paired_by_hand(self):
+        cash = self.add(80, "Lunch", "2026-12-09", account_id=self.acc["Cash"])
+        early = self.add(500, "Grocery", "2026-12-02")
+        v = self.open([self.pay(12, "Canteen", -9000), self.pay(13, "Mart", -50000)], first="10-12-2026")
+        self.assertEqual(({t["id"] for t in v["around"]}, v["only"], v["unresolved"]), ({cash, early}, [], 2))   # offered, never paired unasked
+        a, b = (str(r["id"]) for r in v["rows"])
+        v = statement.choose(self.conn, v["id"], {"rows": {a: {"do": "bank", "entries": [cash]}, b: {"do": "bank", "entries": [early]}}})
+        self.assertEqual((v["around"], v["unresolved"]), ([], 0))
+        after = v["after_paise"]
+        statement.merge(self.conn, v["id"], {"fix_balance": False})
+        t = ledger.get_transaction(self.conn, cash)
+        self.assertEqual((t["account_id"], t["amount_paise"], t["day"]), (self.bank, 9000, "2026-12-12"))
+        self.assertEqual(self.balance(), after)
+
+    def test_a_payback_within_what_is_open_needs_no_word(self):
+        self.debt(100, "lent", "2026-12-01")
+        self.debt(50, "borrowed", "2026-12-01", "Deva")
+        v = self.open([self.pay(6, "Soma", 8000, "soma@x"), self.pay(8, "Deva", -5000, "deva@x")])
+        self.assertEqual([r["choice"]["entry"]["kind"] for r in v["rows"]], ["repaid", "returned"])
+        self.assertEqual(v["unresolved"], 0)
+
+    def test_a_payback_beyond_what_is_open_never_blocks(self):
+        self.debt(20, "lent", "2026-12-01", "Deva")
+        self.debt(20, "borrowed", "2026-12-01", "Ravi")
+        v = self.open([self.pay(6, "Deva", 22000, "deva"), self.pay(7, "Deva", 5000, "deva"), self.pay(8, "Ravi", -3000, "ravi")])
+        self.assertIn("₹20 is open with them", v["rows"][0]["fill"]["why"])
+        self.assertEqual(v["unresolved"], 3)                                 # a new debt is never made unasked
+        v = statement.choose(self.conn, v["id"], {"rows": {str(r["id"]): {"do": "add", "entry": r["fill"]["entry"]} for r in v["rows"]}})
+        self.assertEqual((v["unresolved"], [r["extra"]["paise"] for r in v["rows"]]), (0, [20000, 5000, 1000]))
+        after = v["after_paise"]
+        statement.merge(self.conn, v["id"], {"fix_balance": False})
+        self.assertEqual(self.balance(), after)
+        self.assertEqual(self.debts("Deva")[1:], [("repaid", "2026-12-06", 2000), ("borrowed", "2026-12-06", 20000), ("borrowed", "2026-12-07", 5000)])
+        self.assertEqual(self.debts("Ravi")[1:], [("returned", "2026-12-08", 2000), ("lent", "2026-12-08", 1000)])
+
+    def test_the_banks_larger_payback_the_same_day_is_asked(self):
+        self.debt(100, "lent", "2026-12-01")
+        logged = self.debt(100, "repaid", "2026-12-06")
+        v = self.open([self.pay(6, "Soma", 15000, "soma@x")])
+        r = v["rows"][0]
+        self.assertEqual((r["state"], r["choice"], r["stuck"]), ("conflict", None, "Soma paid ₹50 more than you lent"))
+        v = statement.choose(self.conn, v["id"], {"rows": {str(r["id"]): {"do": "bank", "entries": [logged]}}})
+        statement.merge(self.conn, v["id"])
+        self.assertEqual(self.debts()[1:], [("repaid", "2026-12-06", 10000), ("borrowed", "2026-12-06", 5000)])
 
     def test_merge_is_all_or_nothing(self):
         dinner = self.add(130, "Dinner", "2026-12-05")

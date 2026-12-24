@@ -938,6 +938,7 @@ button.entry-link { text-align: left; }
 .statement-for { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-2); }
 .statement-drop { width: 100%; display: grid; gap: 4px; padding: 34px 14px; margin-bottom: 14px; }
 .statement-drop b { font-size: 16px; font-weight: 500; color: var(--text); }
+.statement-unlock .btn { white-space: nowrap; }
 .statement-unlock { display: flex; gap: 10px; align-items: center; max-width: 420px; margin-bottom: 12px; }
 .card .form-error + .note, .card .note + .note { margin-top: 8px; }
 .merge-bar { position: sticky; top: 8px; z-index: 5; padding-bottom: 14px; }
@@ -951,10 +952,10 @@ button.entry-link { text-align: left; }
 .merge-progress i { display: block; height: 100%; border-radius: 999px; background: var(--accent); transition: width 0.25s; }
 .merge-rows { display: grid; margin-top: 10px; }
 
-/* One table by date: yours beside the bank's, what differs marked, the side not taken faded. */
+/* One table by date: what Budgy will have, what the bank says, and what happens, with its buttons in the same place on every line. */
 .match {
-  display: grid; grid-template-columns: 92px 22px minmax(0, 1fr) minmax(0, 1fr) minmax(140px, 0.5fr) minmax(360px, 0.9fr);
-  gap: 6px 14px; align-items: center; padding: 6px 0; scroll-margin-top: 140px;
+  display: grid; grid-template-columns: 92px minmax(0, 1fr) minmax(0, 1fr) minmax(230px, 270px);
+  gap: 6px 18px; align-items: center; padding: 6px 0; scroll-margin-top: 140px;
 }
 .match.head { padding: 14px 0 6px; font-size: 12px; color: var(--text-3); }
 .match.first { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 12px; }
@@ -964,45 +965,70 @@ button.entry-link { text-align: left; }
   padding: 7px 12px; border-left: 3px solid var(--s1); border-radius: 4px;
 }
 .side.bank { border-left-color: var(--s2); }
+.side.maybe { border-left-style: dashed; }
 .side.blank { border-left-color: transparent; color: var(--text-3); font-size: 13px; }
 .side b { font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.side b .chip { margin: 0 8px 0 0; }
+.side b s { color: var(--text-3); font-weight: 400; margin-right: 4px; }
 .side-what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.side small { grid-column: 1 / -1; color: var(--text-2); display: flex; flex-wrap: wrap; gap: 8px; }
+.side small { grid-column: 1 / -1; color: var(--text-2); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .side small .chip { margin: 0; }
-.differs { background: var(--warn-soft); color: var(--warn-text); border-radius: 6px; padding: 1px 6px; margin: 0 -2px; }
-.match.conflict .side { border-radius: var(--r-ctl); box-shadow: var(--inset); padding: 11px 14px; }
-.match.took-mine.conflict .side.bank, .match.took-bank .side.mine, .match.took-edit .side.mine,
-.match.took-skip .side.bank, .match.took-delete .side.mine { opacity: 0.45; }
-.match-act { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
-.match-act .btn[aria-pressed="true"] { color: var(--accent-text); font-weight: 600; }
-/* The status column: one place, one size, coloured by where the line stands. */
-.match-said { font-size: 13px; line-height: 1.35; color: var(--text-2); min-width: 0; overflow-wrap: anywhere; }
-.match-said.pending { color: var(--warn-text); font-weight: 500; }
-.match-said.same { color: var(--text-3); }
-.match-said.changed { color: var(--accent-text); }
-.match-said.only { color: var(--text-2); }
+.match.took-mine .side.bank, .match.took-skip .side.bank, .match.took-delete .side.mine { opacity: 0.45; }
+.match.took-delete .side.mine .side-what { text-decoration: line-through; }
+.match-act { display: grid; grid-template-columns: minmax(0, 1fr) 84px; gap: 8px; align-items: center; min-width: 0; font-size: 13px; line-height: 1.35; color: var(--text-2); }
+.match-act span { overflow-wrap: anywhere; }
+.match-act .btn { white-space: nowrap; }
+.match-act .fix { padding-inline: 8px; }
+.match-act .ask { font-size: 13px; color: var(--warn-text); font-weight: 600; }
+.match-act .fix.ask { box-shadow: var(--raised-sm), inset 0 0 0 1.5px var(--warn-text); }
+/* The panel of a line: its two sides as cards, two tabs, then the ways out side by side. */
+.pair-cards { display: grid; gap: 10px; margin: 14px 0; }
+.pair-cards .side { padding: 11px 14px; border-radius: 6px var(--r-ctl) var(--r-ctl) 6px; box-shadow: var(--inset); }
+.pair-cards .side-what { white-space: normal; }
+.choice-head { margin: 18px 0 10px; }
+.choices { display: grid; gap: 10px; }
+/* Its last buttons sit at the bottom when little is above them, and end the scroll when there is more. */
+.choice-scroll { display: flex; flex-direction: column; min-height: min(210px, 38vh); max-height: min(300px, 38vh); overflow-y: auto; margin: 0 -14px; padding: 6px 14px 12px; }
+.choice-scroll > * { flex: none; }
+.choice-scroll > .side-by-side { margin-top: auto; }
+.panel-tabs { width: 100%; display: flex; }
+.panel-tabs button { flex: 1; }
+.panel-body { min-height: 150px; }
+.panel-body .input { width: 100%; margin-bottom: 8px; }
+.panel-foot { display: grid; gap: 12px; margin-top: 6px; padding-top: 18px; border-top: 1px solid var(--line); }
+.side-by-side { display: flex; gap: 12px; }
+.side-by-side .btn { flex: 1; min-height: 40px; }
+.side-by-side .btn[aria-pressed="true"] { color: var(--accent-text); font-weight: 600; }
+/* Hovered, a choice is outlined; one that drops something (leave out, delete) in red. */
+@media (hover: hover) {
+  .side-by-side .btn:not(:disabled), .choice-pills .btn, .choice { --edge: var(--accent); outline: 1.5px solid transparent; outline-offset: -1.5px; transition: outline-color 0.15s; }
+  .side-by-side .btn.away { --edge: var(--spend); }
+  :is(.side-by-side .btn:not(:disabled), .choice-pills .btn, .choice):hover { outline-color: var(--edge); }
+  .side-by-side .btn.away:hover { color: var(--spend-text); }
+}
+:is(.side-by-side .btn, .choice-pills .btn, .choice):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.quiet-undo { justify-self: center; box-shadow: none; }
+.choice {
+  display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 16px; border: 0; border-radius: var(--r-ctl);
+  background: var(--bg); color: var(--text); box-shadow: var(--raised-sm); text-align: left; cursor: pointer;
+}
+.choice > span { display: grid; gap: 2px; margin-right: auto; min-width: 0; overflow-wrap: anywhere; }
+.choice b { font-weight: 500; }
+.choice small { font-size: 13px; color: var(--text-2); }
+.choice-end { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.choice:active, .choice[aria-pressed="true"] { box-shadow: var(--inset); }
+.choice[aria-pressed="true"] b, .choice svg, .choice-pills .btn[aria-pressed="true"] { color: var(--accent-text); }
+.choice svg { width: 18px; height: 18px; flex: none; }
+.choice-pills { display: flex; flex-wrap: wrap; gap: 10px; }
 .matches + .empty { padding: 28px 0 10px; }
-.match.matched:not(:hover, :focus-within) .btn.quiet { opacity: 0; }
 
 .merge-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 4px 14px; align-items: center; padding: 10px 0; min-height: 54px; }
 .merge-row + .merge-row { border-top: 1px solid var(--line); }
-.merge-tick { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; color: var(--accent-text); box-shadow: var(--inset); }
-.merge-tick.open { box-shadow: inset 0 0 0 2px var(--warn-text); }
-.merge-tick.same { visibility: hidden; }
-.merge-tick svg { width: 14px; height: 14px; }
 .merge-what { display: grid; min-width: 0; }
 .merge-what b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .merge-what small { color: var(--text-2); font-size: 13px; overflow-wrap: anywhere; }
 .merge-amount { font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .select.small { min-height: 34px; padding-top: 5px; padding-bottom: 5px; font-size: 13px; width: auto; max-width: 210px; }
-/* The ? sheet: each button or mark beside what it does. */
-.help-head { margin: 20px 0 8px; }
-.help-list { display: grid; grid-template-columns: minmax(150px, auto) minmax(0, 1fr); gap: 10px 18px; align-items: center; margin: 0; }
-.help-list dt { display: flex; }
-.help-list dd { margin: 0; font-size: 14px; color: var(--text-2); }
-.help-key { pointer-events: none; }
-.help-fade { opacity: 0.45; font-size: 14px; }
-.help-word { font-size: 13px; color: var(--text-2); }
 .merge-list { margin: 0 0 18px; padding: 0; list-style: none; display: grid; gap: 6px; color: var(--text-2); }
 .merge-list b { display: inline-block; min-width: 26px; color: var(--text); }
 .trend.statements { grid-template-columns: auto minmax(170px, auto) minmax(220px, 1fr) auto auto; min-width: 700px; }
@@ -1010,19 +1036,16 @@ button.entry-link { text-align: left; }
 .trend.statements .history-log + .trend-row { border-top: 1px solid var(--line); }
 .history-log .merge-row .chip { margin-left: 0; min-width: 72px; text-align: center; }
 
-@media (max-width: 1180px) {
-  .match { grid-template-columns: 92px 22px minmax(0, 1fr) minmax(0, 1fr); }
-  .match-said { grid-column: 3; }
-  .match-act { grid-column: 4; }
-  .match.head span:nth-child(n + 5) { display: none; }
+@media (max-width: 900px) {
+  .match { grid-template-columns: 92px minmax(0, 1fr) minmax(0, 1fr); }
+  .match-act { grid-column: 2 / -1; }
+  .match.head span:nth-child(4) { display: none; }
 }
-@media (hover: none) { .match.matched .btn.quiet { opacity: 1 !important; } }
 @media (max-width: 640px) {
-  .match { grid-template-columns: 22px minmax(0, 1fr); padding: 10px 0; }
+  .match { grid-template-columns: minmax(0, 1fr); padding: 10px 0; }
   .match.head, .side.blank { display: none; }
-  .match-day { grid-column: 1 / -1; }
   .match:not(.first) .match-day { display: none; }
-  .side, .match-said, .match-act { grid-column: 2; }
+  .match-act { grid-column: 1; }
   .merge-bar { position: static; }
   .merge-row { grid-template-columns: auto minmax(0, 1fr) auto; }
 }
