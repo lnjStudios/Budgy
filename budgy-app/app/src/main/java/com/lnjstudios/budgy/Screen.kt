@@ -50,14 +50,17 @@ abstract class Screen : Activity() {
         if (theme != "system") applyOverrideConfiguration(Configuration().apply { uiMode = if (theme == "dark") Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO })
     }
 
-    override fun onStart() { super.onStart(); shown++ }
+    override fun onStart() { super.onStart(); shown++; Bell.open(this) }
     override fun onStop() { shown--; super.onStop() }
 
-    override fun onResume() { super.onResume(); if (theme != settings.theme) recreate() }
+    override fun onResume() { super.onResume(); front = this; if (theme != settings.theme) recreate() }
+    override fun onPause() { if (front === this) front = null; super.onPause() }
 
     companion object {
         /** How many of Budgy's screens are in sight. */
         @Volatile var shown = 0; private set
+        /** The one being used. */
+        @Volatile var front: Screen? = null; private set
     }
 
     /** A screen's name, and the way out of it. */

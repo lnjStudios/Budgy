@@ -47,6 +47,7 @@
         </activity>
         <activity android:name=".TodayActivity" android:exported="false" />
         <activity android:name=".SettingsActivity" android:exported="false" />
+        <activity android:name=".UpdateActivity" android:exported="false" />
         <activity android:name=".SetupActivity" android:exported="false" />
         <activity android:name=".ScanActivity" android:exported="false" android:screenOrientation="portrait" tools:ignore="LockedOrientationActivity,DiscouragedApi" />
         <activity android:name=".FormActivity" android:exported="false" android:taskAffinity="${applicationId}.form"

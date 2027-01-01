@@ -230,7 +230,7 @@ def tailscale_address():
 def glance(conn, key, seen=None, today=None):
     """What the app's home shows, for the person whose link this is: free to spend, the month, the latest
     entries, reminders. None for a key nobody has. It goes over plain HTTP, so a phone asking from the
-    Wi-Fi is told only the day's limit and the Tailscale address to ask the rest at, unless this computer has none.
+    Wi-Fi is told only the reminders, the day's limit and the Tailscale address to ask the rest at, unless this computer has none.
     `form`: the hash of their form as it is now, so the app fetches it only when it changed."""
     person = _whose(key)
     if person is None:
@@ -244,10 +244,6 @@ def glance(conn, key, seen=None, today=None):
         page = _digest(form(conn, person, copy=True)["html"])
     except ValidationError:
         page = None      # no account or group yet: no form
-    if at and not (seen and ipaddress.ip_address(seen) in TAILSCALE):
-        return {"tailscale": f"{at}:{LINK_PORT}", "day": today.isoformat(), "form": page,
-                "limit_paise": p["today_paise"] if p["baseline_paise"] else None}
-    m = ledger.month_summary(conn, today.year, today.month, today=today, who=person)
     ahead = db.remind_ahead(conn)
     soon = []
     for r in reminders.listing(conn, person, today):
@@ -256,6 +252,10 @@ def glance(conn, key, seen=None, today=None):
         soon.append({"key": f"{kind}:{r[kind]}:{day}", "title": r["title"], "amount_paise": r.get("amount_paise"), "day": day.isoformat(),
                      # When it starts to show: an income is never asked for early.
                      "from": (day if kind == "income_id" else day - timedelta(days=ahead)).isoformat()})
+    if at and not (seen and ipaddress.ip_address(seen) in TAILSCALE):
+        return {"tailscale": f"{at}:{LINK_PORT}", "day": today.isoformat(), "form": page,
+                "limit_paise": p["today_paise"] if p["baseline_paise"] else None, "reminders": soon}
+    m = ledger.month_summary(conn, today.year, today.month, today=today, who=person)
     return {
         "person": next(q["name"] for q in db.people(conn) if q["id"] == person), "day": today.isoformat(), "form": page,
         # None: no income in Plan, so no daily figure.
@@ -293,9 +293,10 @@ def _notes(conn, person_id, today):
 
 # ---------- pushing to the phone ----------
 
-PUSH = "http://%s/budgy-update"   # Budgy's app answers it, and MacroDroid's HTTP Server Request trigger of that name
+PUSH = "http://%s/budgy-update"   # Budgy's app answers it, and MacroDroid's or Tasker's HTTP trigger of that name
+ASKED = "Budgy-Asked"             # a header on the call when someone pressed Sync to phone: the app then shows itself doing it
 APP_PORT = 8768                   # Budgy's own app (budgy-app/, Bell.kt)
-PHONE_PORT = 8080                 # MacroDroid's own default
+PHONE_PORT = 8080                 # MacroDroid's own default, and what Budgy's Tasker project listens on
 PUSH_TIMEOUT = 5                  # seconds for the phone to answer at all
 PULL_WAIT = 30                    # then for it to fetch the form
 SCAN_WAIT = 90                    # Sync to phone's sheet: long enough to scan its QR instead
@@ -375,25 +376,25 @@ def _reach(target):
 
 
 def _ring(p, call):
-    """Whether the phone answered at any of its addresses."""
+    """What on the phone answered at any of its addresses: "app" (Budgy's own), "other" (MacroDroid or Tasker) or None."""
     for target in dict.fromkeys(t for t in (p.get("address"), p.get("seen")) if t):
         for host in _reach(target):
             try:
                 call(PUSH % host, PUSH_TIMEOUT)
-                return True
+                return "app" if host.endswith(f":{APP_PORT}") else "other"
             except OSError:
                 continue
-    return False
+    return None
 
 
-def _call(url, timeout):
-    with urllib.request.urlopen(url, timeout=timeout) as answer:   # noqa: S310 (a home-Wi-Fi address only)
+def _call(url, timeout, asked=False):
+    with urllib.request.urlopen(urllib.request.Request(url, headers={ASKED: "1"} if asked else {}), timeout=timeout) as answer:   # noqa: S310 (a home-Wi-Fi address only)
         answer.read(1000)
 
 
 def push(conn, person_id, fetch=None, wait=PULL_WAIT, scan=False):
     """Ask the person's phone to fetch its form now: the typed name or address first, then where it
-    last fetched from. {ok, said}: ok once the phone fetched it. `scan`: Sync to phone's sheet, whose
+    last fetched from. {ok, said, by}: ok once the phone fetched it, `by` what answered (_ring). `scan`: Sync to phone's sheet, whose
     QR may be scanned instead, so a phone not seen yet or not answering is waited for all the same."""
     p = phones(conn).get(person_id) or {}
     known = p.get("address") or p.get("seen")
@@ -402,9 +403,9 @@ def push(conn, person_id, fetch=None, wait=PULL_WAIT, scan=False):
     details(conn, person_id)              # the form can be made at all
     fetched = _event(person_id)
     fetched.clear()
-    answered = _ring(p, fetch or _call)
+    answered = _ring(p, fetch or (lambda url, timeout: _call(url, timeout, asked=scan)))
     if not answered and not scan:
-        ok, said = False, "The phone did not answer: is it on this Wi-Fi (or Tailscale), with Budgy's app or MacroDroid on it?"
+        ok, said = False, "The phone did not answer: is it on this Wi-Fi (or Tailscale), with Budgy's app, Tasker or MacroDroid on it?"
     elif not answered:
         ok = fetched.wait(wait)
         said = "Phone form updated" if ok else ("Not scanned, and the phone did not answer: is it on this Wi-Fi?"
@@ -413,7 +414,7 @@ def push(conn, person_id, fetch=None, wait=PULL_WAIT, scan=False):
         ok = fetched.wait(wait)
         said = "Phone form updated" if ok else ("The phone answered but did not fetch its form: scan Sync to phone once more.")
     _meta(conn, f"phone.pushed.{person_id}", json.dumps({"at": datetime.now().isoformat(timespec="minutes"), "ok": ok, "said": said}))
-    return {"ok": ok, "said": said}
+    return {"ok": ok, "said": said, "by": answered}
 
 
 def push_changed(conn, fetch=None, wait=PULL_WAIT):
@@ -477,18 +478,46 @@ def mdr():
     return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
 
 
-def mdr_sync(conn):
-    """For the Set up MacroDroid sheet: a QR of the export's download link."""
-    mdr_file()
+def setup_file(name):
+    """What a phone's automation app imports, as bytes: MacroDroid's macros or Tasker's project. None for any other name."""
+    from . import tasker     # it needs this module's names
+    made = {MDR_NAME: mdr, tasker.NAME: tasker.project}.get(name)
+    return made and made()
+
+
+def setup_sync(name):
+    """For the Set up sheets: a QR of that file's download link."""
+    if setup_file(name) is None:
+        raise ValidationError("Choose Tasker or MacroDroid.")
     key = connections.get(LINKS, "mdr")
     if not key:
         key = secrets.token_urlsafe(24)
         connections.put(LINKS, mdr=key)
-    url = f"http://{lan_address()}:{LINK_PORT}/mdr/{key}/{MDR_NAME}"
+    url = f"http://{lan_address()}:{LINK_PORT}/setup/{key}/{name}"
     return {"url": url, "svg": _qr(url)}
 
 
-def pulled_mdr(key):
-    """The export for the link's key; None for any other key."""
+def pulled_setup(key, name):
+    """That file for the link's key; None for any other key."""
     mine = connections.get(LINKS, "mdr")
-    return mdr() if mine and hmac.compare_digest(mine, key) else None
+    return setup_file(name) if mine and hmac.compare_digest(mine, key) else None
+
+
+# ---------- Budgy's own app ----------
+
+APP = "https://raw.githubusercontent.com/lnjStudios/Budgy/app-release/"     # where `budgy-app/run.sh release` puts it
+
+
+def app_release(fetch=None):
+    """The newest version of the app on GitHub, with a QR to download it: {name, url, svg}."""
+    try:
+        latest = json.loads((fetch or _read)(APP + "latest.json"))
+        url = APP + quote(latest["file"])
+    except (OSError, ValueError, KeyError):
+        raise ValidationError("GitHub did not answer. Check the internet and try again.")
+    return {"name": latest.get("name", ""), "url": url, "svg": _qr(url)}
+
+
+def _read(url):
+    with urllib.request.urlopen(url, timeout=10) as answer:   # noqa: S310 (APP only)
+        return answer.read(10_000)

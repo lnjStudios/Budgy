@@ -4,7 +4,7 @@ Budgy's Android app: logs a payment the moment it happens, keeps it on the phone
 on the laptop. It replaces MacroDroid first, then Telegram. The ledger itself is the rest of this repo (`..`,
 its own `AGENTS.md`); `../docs/phone-popup.md` describes the MacroDroid setup this must match.
 
-**State:** steps 1 and 3 of the plan, plus figures, reminders, themes, QR setup, updating itself (0.9), and the form as the front page (0.10), tested on the emulators with a stand-in Budgy, Telegram and GitHub.
+**State:** steps 1 and 3 of the plan, plus figures, reminders, themes, QR setup, updating itself (0.9), the form as the front page (0.10), and bills that crop themselves, full-page syncs and an update page (0.11), tested on the emulators with a stand-in Budgy, Telegram and GitHub.
 In use on the owner's OnePlus; GPay itself, OxygenOS, Funtouch and what Play Protect makes of an update can only be tested there.
 
 ## Build / run
@@ -45,7 +45,8 @@ In use on the owner's OnePlus; GPay itself, OxygenOS, Funtouch and what Play Pro
   `note("bill", soFar)`; the app calls its `budgyFigures()` and `budgyEmpty()`. What is filled in already goes along with a bill or voice note, as the message's own lines. The page and the app
   update separately, so each must work with the other's last version (`app.talk` is how the page tells). There is no "Didn't spend": Back leaves, and the notification has its own Dismiss.
 - `Mic.kt`: the recorder, and `heard`: the pop-up after a recording (what the phone heard, the amount, Save). Held in the form, or `VoiceActivity` for a notification's Say it, which starts by itself.
-- `Bell.kt`: port 8768, hosted by `PaymentListener`: Budgy on the laptop rings it (`GET /budgy-update`, `phone.push`) as it starts and from Sync to phone; the phone then fetches with its own link.
+- `Bell.kt`: port 8768, opened by `PaymentListener` (which Android keeps alive) and by every screen: Budgy on the laptop rings it (`GET /budgy-update`, `phone.push`) as it starts and from Sync to phone; the phone then fetches with its own link.
+  The button's ring carries `Budgy-Asked`: with a Budgy screen in front `Cover.kt` takes the whole page (copying, tick, fades), else a "Synced" notification (Android lets no app open a page over another). A ring as Budgy starts only toasts, when the form changed.
   Try it on an emulator: `adb emu redir add tcp:8768:8768`, then `curl http://127.0.0.1:8768/budgy-update`.
 - Voice notes and `BillActivity.kt`: a recording (OGG Opus, Android 10+) or a bill's photo, gallery picture or
   PDF, saved by `Notes.kt` as an entry with a `file` (`files/notes`, deleted once sent) and sent by the bot as a voice note or a document (not a photo: Telegram shrinks those). The laptop's
@@ -55,8 +56,11 @@ In use on the owner's OnePlus; GPay itself, OxygenOS, Funtouch and what Play Pro
   Voice notes; no Bengali), `Heard.kt` adds up the money in the words. No model of ours: Cactus' Whistle has no Indian language and Whisper adds about 100 MB; Whisper is the next
   thing to try if a phone has no reader. One recognizer for everything: closing one as another starts cuts that one off.
 - `Eye.kt`: the back camera (Camera2), for the QR and for bills.
+- `Crop.kt`: finds the bill's four corners without a model (the largest bright, uncoloured four-sided patch, at several brightness levels; better nothing than a wrong cut: skewed shapes and ones along the picture's border are refused) and lays it flat.
+  `Paper.kt`: the live outline over the camera, and the picture after it with corners to drag. Cut by itself: photos taken here, and gallery pictures a camera made (EXIF make), not screenshots. Nothing is cut until Save.
+  Test: an emulator started with `-camera-back imagefile:bill.jpg` has that picture before its lens (read again each time the camera opens).
 - `Update.kt`: new versions from GitHub (`latest.json`: code, name, file, sha256), looked for every 5 hours by the hourly job and on opening. Installed by itself, with no question, while no
-  Budgy screen is in sight (Android 12+, once Budgy may install apps); each version is tried once that way, else Today and Settings show it (the form's settings button turns red, as for anything still off) with an Update button and what went wrong.
+  Budgy screen is in sight (Android 12+, once Budgy may install apps); each version is tried once that way, else Today and Settings lead to `UpdateActivity` (the logo, `Bird.kt`, hopping while it looks and filling its ring while it downloads; what is new; the button) (the form's settings button turns red, as for anything still off) and what went wrong.
 - `Store.kt`: entries, saved before anything is sent. `Sender.kt`: a job that sends the waiting ones, oldest first;
   `deliver` is the only part that knows Telegram. If Telegram takes a message but its answer is lost, it is sent
   again: a double shows up in Review (step 2's ids end that).
@@ -65,14 +69,14 @@ In use on the owner's OnePlus; GPay itself, OxygenOS, Funtouch and what Play Pro
   so a payment in progress when the phone killed Budgy is still asked about. `VisitLog`: each visit and why it was or was not asked
   about, shown in Settings > What Budgy noticed: look there first when one is missed.
 - `Reminders.kt`: the phone's own reminders (text, time, days; no laptop needed) and, once a day at `budgyAt`, Budgy's (rent, paydays, Prefs' reminders)
-  from the last figures: told when each starts to show and again on its day. One exact alarm for whichever is next; `ring` runs on
+  from what Budgy last told, over Wi-Fi too (`FormPage.reminders`) or with the figures, whichever is newer: told when each starts to show and again on its day. One exact alarm for whichever is next; `ring` runs on
   every alarm, restart, opening and refresh.
 - `Figures.kt`: what the laptop last said (`phone.glance`, `GET /phone/<key>/today`), kept as `figures.json`, and `now()`: that plus the entries made here which
   the laptop has not counted or dropped (told by a hash of the message), so nothing is counted twice, and a new day or month since. `effect`
   must read a message as `voice.phone_spends` does. `Refresh.kt`: asks every hour and on opening; the form too, when its hash in the answer is not ours.
   Budgy sends figures only over Tailscale: asked over Wi-Fi it answers with its Tailscale address, which `FormPage` keeps and tries first from then on, and the day's limit (`FormPage.limit`),
   which stands in while it is newer than the figures: with no laptop in reach the form still says what is safe to spend, by the last limit it was told.
-- `Settings`: what is off is on top under "Still off"; then "Laptop" (Sync now, Connect again); what is on is folded under "Permissions".
+- `Settings`: what is off is on top under "Still off"; then the theme, "Server" (the app's word for the laptop, everywhere) with Sync now as a corner button; what is on is folded under "Permissions", the link too; the version, at the end, opens the update page.
 - `Steps.ways()`: connecting, on the first setup page and in Settings: the link box first, then "or", Scan the QR, Choose from gallery (the owner's
   order). Prefs' Copy link copies the QR's words, so a pasted link works over Tailscale too.
 - `ScanActivity.kt`: connecting by the QR in Prefs, with the camera or out of a picture (Android's photo

@@ -19,7 +19,7 @@ class MainActivity : FormActivity() {
     override fun noForm() {
         page().apply {
             addView(text("Budgy", 28f, weight = 600))
-            addView(card(text("Not connected yet", 22f, weight = 600), text("The form for your spends comes from Budgy on the laptop.", 17f, R.color.dim).apply { setPadding(0, dp(8), 0, 0) }, top = 28).apply { setPadding(dp(24), dp(24), dp(24), dp(24)) })
+            addView(card(text("Not connected yet", 22f, weight = 600), text("The form for your spends comes from Budgy on the server.", 17f, R.color.dim).apply { setPadding(0, dp(8), 0, 0) }, top = 28).apply { setPadding(dp(24), dp(24), dp(24), dp(24)) })
             addView(button("Connect") { startActivity(Intent(context, SetupActivity::class.java)) })
             addView(button("Settings", main = false) { startActivity(Intent(context, SettingsActivity::class.java)) })
         }

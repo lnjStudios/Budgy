@@ -215,4 +215,43 @@ class LogicTest {
         assertEquals("Today", dayWords("2027-01-01", at(1, 9))); assertEquals("Tomorrow", dayWords("2027-01-02", at(1, 9)))
         assertEquals("22nd Jan", dayWords("2027-01-22", at(1, 9))); assertEquals("11th Mar", dayWords("2027-03-11", at(1, 9)))
     }
+
+    /** A photo of a sheet with these corners (0 to 1): `table` and `paper` are how bright each is, with grain, shade across it and printed lines. */
+    private fun photo(corners: FloatArray?, table: Int, paper: Int, w: Int = 120, h: Int = 160): IntArray {
+        val noise = java.util.Random(7)
+        fun inside(x: Float, y: Float): Boolean {
+            val c = corners ?: return false
+            return (0..3).all { i -> val n = (i + 1) % 4; (c[n * 2] - c[i * 2]) * (y - c[i * 2 + 1]) - (c[n * 2 + 1] - c[i * 2 + 1]) * (x - c[i * 2]) >= 0 }
+        }
+        return IntArray(w * h) { i ->
+            val x = i % w; val y = i / w
+            val print = y % 9 < 2 && x % 7 < 4
+            val base = if (inside(x / (w - 1f), y / (h - 1f))) paper - (if (print) 90 else 0) else table
+            (base - 30 * x / w + noise.nextInt(17) - 8).coerceIn(0, 255)
+        }
+    }
+
+    @Test fun billsAreFound() {
+        val upright = floatArrayOf(.2f, .12f, .8f, .12f, .8f, .9f, .2f, .9f)
+        val tilted = floatArrayOf(.3f, .1f, .85f, .22f, .7f, .92f, .12f, .78f)
+        val leaning = floatArrayOf(.3f, .2f, .7f, .2f, .9f, .88f, .1f, .88f)       // taken from below
+        for ((name, corners) in mapOf("upright" to upright, "tilted" to tilted, "leaning" to leaning)) for ((table, paper) in listOf(50 to 225, 110 to 230, 150 to 235)) {
+            val found = Crop.find(photo(corners, table, paper), 120, 160)
+            assertTrue("$name on $table: nothing", found != null)
+            for (i in 0..7) assertEquals("$name on $table, $i", corners[i], found!![i], .045f)
+        }
+    }
+
+    @Test fun whatIsNoBillIsLeftWhole() {
+        assertNull("only a table", Crop.find(photo(null, 90, 0), 120, 160))
+        assertNull("a close-up, paper to every edge", Crop.find(photo(floatArrayOf(-.1f, -.1f, 1.1f, -.1f, 1.1f, 1.1f, -.1f, 1.1f), 40, 225), 120, 160))
+        val lamp = photo(null, 60, 0).also { g -> for (i in g.indices) { val x = i % 120 - 60; val y = i / 120 - 80; if (x * x + y * y < 45 * 45) g[i] = 230 } }
+        assertNull("sky over a roof", Crop.find(photo(floatArrayOf(-.1f, -.1f, 1.1f, -.1f, 1.1f, .45f, -.1f, 1f), 90, 225), 120, 160))
+        assertNull("something round", Crop.find(lamp, 120, 160))
+    }
+
+    @Test fun remindersWithoutTheFigures() {
+        val due = Figures.dues(org.json.JSONArray("""[{"key":"id:3:2027-01-02","title":"Pay the maid","amount_paise":null,"day":"2027-01-02","from":"2026-12-30"}]"""))
+        assertEquals("Pay the maid", due[0].title); assertNull(due[0].amount); assertEquals("2026-12-30", due[0].from)
+    }
 }

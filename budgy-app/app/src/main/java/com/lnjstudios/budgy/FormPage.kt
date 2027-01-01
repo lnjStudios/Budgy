@@ -1,6 +1,8 @@
 package com.lnjstudios.budgy
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -9,12 +11,14 @@ import java.util.Base64
 
 /** The person's own form, made by Budgy (budgy/phone.py) and fetched by their secret link. The last good one is
  *  kept, so the app works with the laptop off. It carries the bot token. */
-class FormPage(context: Context) {
+class FormPage(private val context: Context) {
     private val file = File(context.filesDir, "form.html")
     private val prefs = context.getSharedPreferences("form", Context.MODE_PRIVATE)
 
     val link: String? get() = prefs.getString("link", null)
     val fetchedAt: Long get() = prefs.getLong("at", 0)
+    /** When Budgy last answered, with a new form or without one. */
+    val toldAt: Long get() = maxOf(fetchedAt, prefs.getLong("limit_at", 0))
     val ready: Boolean get() = file.exists()
     val token: String? get() = if (ready) token(file.readText()) else null
 
@@ -28,18 +32,24 @@ class FormPage(context: Context) {
         get() = prefs.getString("away", null)
         set(value) = prefs.edit().putString("away", value).apply()
 
+    /** Tells this form from another. */
+    val mark: String get() = if (ready) Update.hash(file) else ""
+
     /** Whether the laptop has a newer form than this, as far as it last said. */
     var behind = false; private set
 
     /** What the laptop last let a day take, in paise, when that is newer than its figures: it goes over plain Wi-Fi too, they do not. */
     fun limit(last: Figures?): Long? = prefs.getLong("limit", -1).takeIf { it >= 0 && prefs.getLong("limit_at", 0) > (last?.at ?: 0) }
 
+    /** Budgy's reminders, as it last told them: they go over plain Wi-Fi too. */
+    fun reminders(last: Figures?): List<Figures.Due> = prefs.getString("due", null)?.takeIf { prefs.getLong("limit_at", 0) > (last?.at ?: 0) }?.let { Figures.dues(org.json.JSONArray(it)) } ?: last?.reminders.orEmpty()
+
     /** Fetches and keeps the form; throws an IOException worded for the user. Not on the main thread. */
     fun fetch(typed: String? = link) {
         val given = clean(typed.orEmpty()) ?: throw IOException("That is not a Budgy phone link. It looks like http://100.x.x.x:8767/phone/…")
         val there = away(typed.orEmpty())
         // Its Tailscale address first: encrypted, and never a stranger's machine on another Wi-Fi.
-        val answer = if (there != null && there != down) try { ask(there) } catch (e: Unreachable) { down = there; ask(given) } else if (there != null) ask(given) else if (given == link) anywhere("") else ask(given)
+        val answer = if (there != null && tried(there)) try { ask(there) } catch (e: Unreachable) { down = there; ask(given) } else if (there != null) ask(given) else if (given == link) anywhere("") else ask(given)
         val page = unpack(answer) ?: throw IOException("Budgy sent something that is not the form.")
         val fresh = File(file.path + ".new")
         fresh.writeText(page)
@@ -51,21 +61,25 @@ class FormPage(context: Context) {
     /** Today's figures, as Budgy's JSON. Asked over plain Wi-Fi, Budgy only says where to ask on Tailscale. */
     fun today(): String {
         val answer = anywhere("/today")
-        val said = try { org.json.JSONObject(answer) } catch (e: org.json.JSONException) { throw IOException("Budgy sent something else. Update Budgy on the laptop.") }
+        val said = try { org.json.JSONObject(answer) } catch (e: org.json.JSONException) { throw IOException("Budgy sent something else. Update Budgy on the server.") }
         // A Budgy from before it said so: after six hours.
-        behind = if (said.has("form")) !said.isNull("form") && said.getString("form") != Update.hash(file) else System.currentTimeMillis() - fetchedAt > 6 * 3_600_000L
+        behind = if (said.has("form")) !said.isNull("form") && said.getString("form") != mark else System.currentTimeMillis() - fetchedAt > 6 * 3_600_000L
         val at = said.optString("tailscale")
         if (at.isEmpty()) return answer
-        if (said.has("limit_paise")) prefs.edit().putLong("limit", if (said.isNull("limit_paise")) -1 else said.getLong("limit_paise")).putLong("limit_at", System.currentTimeMillis()).apply()
+        if (said.has("limit_paise")) prefs.edit().putLong("limit", if (said.isNull("limit_paise")) -1 else said.getLong("limit_paise")).putLong("limit_at", System.currentTimeMillis()).putString("due", said.optJSONArray("reminders")?.toString()).apply()
         val there = clean("http://$at/phone/" + link!!.substringAfterLast('/')) ?: throw IOException("Budgy sent an address that is not on Tailscale.")
         away = there
-        return try { if (there == down) throw Unreachable() else ask("$there/today") } catch (e: Unreachable) { throw IOException("The laptop is near, but Tailscale is off on this phone. Without it Budgy sends only the form and the daily limit.") }
+        return try { if (!tried(there)) throw Unreachable() else ask("$there/today") } catch (e: Unreachable) { throw Near() }
     }
 
     private var down: String? = null     // did not answer a moment ago: each try takes seconds
 
+    /** Whether a Tailscale address is worth asking: with no VPN up at all it only costs those seconds. */
+    @Suppress("DEPRECATION")
+    private fun tried(there: String) = there != down && context.getSystemService(ConnectivityManager::class.java).run { allNetworks.any { getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true } }
+
     private fun anywhere(path: String): String {
-        away?.takeIf { it != down }?.let { try { return ask(it + path) } catch (e: Unreachable) { down = it /* Tailscale is off, or its address changed */ } }
+        away?.takeIf(::tried)?.let { try { return ask(it + path) } catch (e: Unreachable) { down = it /* Tailscale is off, or its address changed */ } }
         return ask((link ?: throw IOException("Set up Budgy's link first.")) + path)
     }
 
@@ -74,7 +88,7 @@ class FormPage(context: Context) {
             val c = URL(link).openConnection() as HttpURLConnection
             try {
                 c.instanceFollowRedirects = false; c.connectTimeout = 6_000; c.readTimeout = 15_000
-                if (c.responseCode == 404) throw Said("Budgy does not know this link: update Budgy on the laptop, or copy the link again from Prefs.")
+                if (c.responseCode == 404) throw Said("Budgy does not know this link: update Budgy on the server, or copy the link again from Prefs.")
                 if (c.responseCode != 200) throw Said(c.errorStream?.bufferedReader()?.readText()?.take(200) ?: "Budgy answered ${c.responseCode}.")
                 c.inputStream.bufferedReader().readText()
             } finally { c.disconnect() }
@@ -83,7 +97,10 @@ class FormPage(context: Context) {
         }
     }
 
-    private class Unreachable : IOException("Budgy did not answer. Is it running on the laptop, and is Tailscale on?")
+    private class Unreachable : IOException("Budgy did not answer. Is it running on the server, and is Tailscale on?")
+
+    /** The server is on this Wi-Fi and gave what it gives there; the figures it sends only over Tailscale. */
+    class Near : IOException("The form and reminders are up to date. $WHY") { companion object { const val WHY = "The month's figures come only with Tailscale on." } }
 
     private class Said(why: String) : IOException(why)
 

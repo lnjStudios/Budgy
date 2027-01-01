@@ -1,14 +1,16 @@
 package com.lnjstudios.budgy
 
 import android.app.UiModeManager
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.text.format.DateUtils
+import android.view.Gravity
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.Toast
-import java.io.IOException
 import kotlin.concurrent.thread
 
 class SettingsActivity : Screen() {
@@ -26,23 +28,21 @@ class SettingsActivity : Screen() {
         list.addView(head("Settings"))
 
         val form = FormPage(this)
-        // Connected, the form has its own place below.
-        val (on, off) = steps.all().filterNot { form.ready && it.name == Steps.FORM }.partition { it.done }
+        val (on, off) = steps.all().partition { it.done }
         val restricted = { row("“Restricted setting”?", "In App info, open the ⋮ menu and allow restricted settings, then try again", "App info", R.color.dim, tap = steps::appInfo) }
         if (off.isNotEmpty()) {
             list.addView(text("Still off", 15f, R.color.spend_text, 600).apply { setPadding(dp(4), dp(24), 0, dp(4)) })
             list.addView(card(*off.map(::stepRow).toTypedArray(), restricted().takeIf { off.any { !it.popup && !it.extra } }, top = 8))
         }
 
-        if (form.ready) {
-            list.addView(heading("Laptop"))
-            list.addView(card(
-                row("Sync now", syncing ?: "The form ${ago(form.fetchedAt)}, figures ${Figures.last(this)?.let { ago(it.at) } ?: "not yet"}", if (syncing == "Syncing…") "" else "Sync") { sync() },
-                row("Connect again", "With a new QR or link from the laptop", "Connect", tap = steps::askLink), top = 8))
-        }
-
         list.addView(heading("Theme"))
         list.addView(choice(listOf("system" to "Phone's", "light" to "Light", "dark" to "Dark"), settings.theme) { settings.theme = it; look(it); recreate() })
+
+        if (form.ready) list.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; clipChildren = false
+            addView(column(heading("Server").apply { setPadding(dp(4), 0, 0, 0) }, text("Synced ${ago(maxOf(form.toldAt, Figures.last(this@SettingsActivity)?.at ?: 0))}", 14f, R.color.dim).apply { setPadding(dp(4), dp(2), 0, 0) }), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(icon(R.drawable.ic_sync, "Sync now") { sync { if (!isDestroyed) draw() } })
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(26) })
 
         list.addView(heading("Reminders on this phone"))
         val own = settings.reminders.sortedBy { it.at }
@@ -66,36 +66,11 @@ class SettingsActivity : Screen() {
         list.addView(card(row(if (off.isEmpty()) "All set" else "${on.size} of ${on.size + off.size} on", if (open) "" else on.joinToString { it.name }, side = arrow) { open = !open; draw() }.apply { contentDescription = "Permissions, ${if (open) "open" else "folded"}" },
             *(if (open) on.map(::stepRow) else emptyList()).toTypedArray(), top = 8))
 
-        list.addView(heading("Budgy ${BuildConfig.VERSION_NAME}"))
         val new = Update.ready(this)
-        list.addView(card(when {
-            !Update.on -> row("Updates", "Not for this build")
-            new != null -> updateRow(new)
-            else -> row("Up to date", Update.lookedAt(this).let { if (it == 0L) "Not checked yet" else "Checked ${ago(it)}" }, "Check") { check() }
-        }, top = 8))
+        list.addView(card(row("Budgy ${BuildConfig.VERSION_NAME}", if (new != null) "${new.name} is here" else if (Update.on) "Up to date" else "This build does not update itself", if (new != null) "Update" else "Check") { startActivity(Intent(this, UpdateActivity::class.java)) }, top = 28))
     }
 
     private fun stepRow(it: Step) = row(it.name, if (it.done) "" else it.why, if (it.done) "On" else "Turn on", if (it.done) R.color.dim else R.color.accent_text) { if (it.say == null) it.open() else ask(it) }
-
-    private var syncing: String? = null   // how the last one here went
-
-    private fun sync() {
-        if (syncing == "Syncing…") return
-        syncing = "Syncing…"; draw()
-        val app = applicationContext
-        thread {
-            val said = try { Refresh.now(app, all = true); "Everything is up to date" } catch (e: IOException) { e.message }
-            Reminders.ring(app)
-            runOnUiThread { syncing = said; if (!isDestroyed) draw() }
-        }
-    }
-
-    private fun check() {
-        thread {
-            val said = try { if (Update.look(applicationContext) == null) "You have the newest" else null } catch (e: IOException) { e.message }
-            runOnUiThread { said?.let { Toast.makeText(applicationContext, it, Toast.LENGTH_LONG).show() }; if (!isDestroyed) draw() }
-        }
-    }
 
     /** Tells Android too, so the first moment of the app opening is in the right colours. */
     private fun look(theme: String) {

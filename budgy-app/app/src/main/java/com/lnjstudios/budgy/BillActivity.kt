@@ -15,6 +15,7 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -56,11 +57,14 @@ class BillActivity : Screen() {
         val said = text("Fit the whole bill in, the total too. Nothing else is needed.", 16f, R.color.dim).apply { gravity = Gravity.CENTER; setPadding(0, dp(18), 0, 0) }.also { said = it }
         val eye = Eye(this, still = true, trouble = { said.text = it }) { image ->
             val jpeg = image.planes[0].buffer.let { b -> ByteArray(b.remaining()).also(b::get) }
-            runOnUiThread { eye?.stop(); eye = null; keep { picture { jpeg.inputStream() } } }
+            runOnUiThread { eye?.stop(); eye = null; keep { picture(camera = true) { jpeg.inputStream() } } }
         }.also { eye = it }
+        val outline = Outline(this)
         body.addView(FrameLayout(this).apply {
             background = round(R.color.well, 22); clipToOutline = true
             addView(eye.look, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(outline, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(over(R.drawable.ic_light, "Light") { b -> if (eye.hasLight) { eye.light(!eye.light); b.isSelected = eye.light; b.background = round(if (eye.light) R.color.brand else R.color.over, 24) } else said.text = "This camera has no light." }, corner(Gravity.END))
         }, LinearLayout.LayoutParams(MATCH_PARENT, eyeHeight()).apply { topMargin = dp(20) })
         body.addView(said)
         foot.addView(button("Take the photo") { if (!eye.shoot()) said.text = if (eye.allowed()) "The camera is not ready yet." else "Budgy may not use the camera. It can be allowed in App info > Permissions." else buzz() })
@@ -69,9 +73,31 @@ class BillActivity : Screen() {
             fun add(name: String, tap: () -> Unit) = addView(button(name, main = false, tap = tap).apply { textSize = 16f }, LinearLayout.LayoutParams(0, dp(50), 1f).apply { topMargin = dp(14); if (childCount > 0) marginStart = dp(12) })
             add("Gallery") { if (!pickPicture()) said.text = "This phone has no picture picker." }
             add("PDF") { try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf"), 2) } catch (e: ActivityNotFoundException) { said.text = "This phone has no file picker." } }
-            add("Light") { if (eye.hasLight) eye.light(!eye.light) else said.text = "This camera has no light." }
         })
+        follow(eye, outline)
     }
+
+    /** Draws a line around the bill as the camera sees it, a few times a second. */
+    private fun follow(of: Eye, outline: Outline) {
+        if (eye !== of || isDestroyed) return
+        val small = if (of.running) of.look.getBitmap(120, 160) else null
+        if (small == null) { outline.show(null); outline.postDelayed({ follow(of, outline) }, 300); return }
+        thread {
+            val quad = Crop.find(small)
+            small.recycle()
+            runOnUiThread {
+                outline.show(quad?.let { q -> FloatArray(8) { q[it] * if (it % 2 == 0) outline.width else outline.height }.also(of.look.getTransform(null)::mapPoints) })
+                outline.postDelayed({ follow(of, outline) }, 200)
+            }
+        }
+    }
+
+    /** A button on top of a picture. */
+    private fun over(image: Int, says: String, tap: (ImageView) -> Unit) = ImageView(this).apply {
+        setImageResource(image); contentDescription = says; scaleType = ImageView.ScaleType.CENTER; background = round(R.color.over, 24)
+        press(24) { tap(this) }
+    }
+    private fun corner(side: Int) = FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or side).apply { setMargins(dp(14), dp(14), dp(14), 0) }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
@@ -79,14 +105,17 @@ class BillActivity : Screen() {
         eye?.stop(); eye = null
         keep {
             if (code == 2) File(cacheDir, "bill.pdf").also { to -> (contentResolver.openInputStream(picked) ?: throw IOException()).use { i -> to.outputStream().use(i::copyTo) } }
-            else picture { contentResolver.openInputStream(picked) ?: throw IOException() }
+            else picture(camera = false) { contentResolver.openInputStream(picked) ?: throw IOException() }
         }
     }
 
+    private var cut = false     // the picture is a photo, so its bill may be cut out unasked; a screenshot stays whole
+
     /** Upright, and no larger than a model needs to read small print. Not on the main thread. */
-    private fun picture(open: () -> java.io.InputStream): File {
+    private fun picture(camera: Boolean, open: () -> java.io.InputStream): File {
         val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { o -> open().use { BitmapFactory.decodeStream(it, null, o) } }
         if (size.outWidth <= 0) throw IOException()
+        cut = camera || open().use { ExifInterface(it).getAttribute(ExifInterface.TAG_MAKE) != null }
         val turn = open().use { when (ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) { 6 -> 90f; 3 -> 180f; 8 -> 270f; else -> 0f } }
         val most = maxOf(size.outWidth, size.outHeight)
         val b = open().use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 1; while (most / (inSampleSize * 2) >= LARGEST) inSampleSize *= 2 }) } ?: throw IOException()
@@ -101,31 +130,46 @@ class BillActivity : Screen() {
         thread {
             val made = try { make() } catch (e: IOException) { null } catch (e: SecurityException) { null }
             val shown = made?.takeIf { it.extension == "jpg" }?.let { BitmapFactory.decodeFile(it.path, BitmapFactory.Options().apply { inSampleSize = 2 }) }
-            runOnUiThread { if (!isDestroyed) { file = made; if (made != null) check(made, shown) else { point(); eye?.start(); said?.text = "That file could not be opened." } } }
+            val quad = if (cut) shown?.let(Crop::find) else null
+            runOnUiThread { if (!isDestroyed) { file = made; if (made != null) check(made, shown, quad) else { point(); eye?.start(); said?.text = "That file could not be opened." } } }
         }
     }
 
     // ---------- before it goes ----------
 
-    private fun check(made: File, shown: Bitmap?) {
+    private fun check(made: File, shown: Bitmap?, quad: FloatArray?) {
         body.removeAllViews(); foot.removeAllViews()
+        val paper = shown?.let { Paper(this, it, quad).apply { contentDescription = "The bill" } }
         val amount = amountBox(Notes.line(about, "Amount") ?: Alerts.amount(alert).orEmpty())
         val words = box("Anything to add? Split with Asha…", Notes.line(about, "Note").orEmpty(), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
         val wrong = text("", 15f, R.color.spend_text, 500).apply { visibility = View.GONE; setPadding(dp(4), dp(10), 0, 0) }
         if (shown == null) body.addView(card(row("PDF", "${made.length() / 1024} KB"), top = 20))
-        else body.addView(ImageView(this).apply { setImageBitmap(shown); scaleType = ImageView.ScaleType.FIT_CENTER; background = round(R.color.well, 22); clipToOutline = true; contentDescription = "The bill" },
+        else body.addView(FrameLayout(this).apply {
+            background = round(R.color.well, 22); clipToOutline = true
+            addView(paper, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            lateinit var whole: TextView
+            val crop = over(R.drawable.ic_crop, "Crop") { b -> paper!!.adjusting = !paper.adjusting; b.setImageResource(if (paper.adjusting) R.drawable.ic_check else R.drawable.ic_crop); b.contentDescription = if (paper.adjusting) "Crop here" else "Crop"; whole.visibility = if (paper.adjusting) View.VISIBLE else View.GONE }
+            whole = text("Whole photo", 15f, R.color.on_over, 500).apply { gravity = Gravity.CENTER; setPadding(dp(16), 0, dp(16), 0); background = round(R.color.over, 24); visibility = View.GONE; press(24) { paper!!.whole(); crop.setImageResource(R.drawable.ic_crop); crop.contentDescription = "Crop"; visibility = View.GONE } }
+            addView(crop, corner(Gravity.END)); addView(whole, corner(Gravity.START).apply { width = WRAP_CONTENT })
+        },
             LinearLayout.LayoutParams(MATCH_PARENT, resources.displayMetrics.heightPixels * 2 / 5).apply { topMargin = dp(20) })
         body.addView(heading("Total")); body.addView(amount)
-        body.addView(text("Can be left empty: the laptop reads the bill. Typed, today's figure is right at once.", 14f, R.color.dim).apply { setPadding(dp(4), dp(10), dp(4), dp(6)) })
+        body.addView(text("Can be left empty: the server reads the bill. Typed, today's figure is right at once.", 14f, R.color.dim).apply { setPadding(dp(4), dp(10), dp(4), dp(6)) })
         body.addView(words); body.addView(wrong)
         Notes.rest(about).takeIf { it.isNotEmpty() }?.let { more -> body.addView(text("With it: " + more.lines().joinToString(" · ") { it.substringAfter(": ") }, 15f, R.color.dim).apply { setPadding(dp(4), dp(12), dp(4), 0) }) }
         foot.addView(pair(button("Again", main = false) { point(); eye?.start() }, button("Save") {
             val typed = amount.text.toString()
             val total = Notes.amount(typed)
             if (typed.isNotBlank() && total == null) { wrong.text = "That is not an amount."; wrong.visibility = View.VISIBLE }
-            else try { Notes.save(this, made, Notes.BILL, if (made.extension == "pdf") "application/pdf" else "image/jpeg", total, words.text.toString().trim(), alert, Notes.rest(about)); file = null; saved(notice) }
+            else try { paper?.quad?.let { cutOut(made, it) }; Notes.save(this, made, Notes.BILL, if (made.extension == "pdf") "application/pdf" else "image/jpeg", total, words.text.toString().trim(), alert, Notes.rest(about)); file = null; saved(notice) }
             catch (e: IOException) { wrong.text = e.message; wrong.visibility = View.VISIBLE }
         }))
+    }
+
+    /** Only the bill, laid flat, in place of the whole photo. */
+    private fun cutOut(photo: File, quad: FloatArray) {
+        val flat = Crop.flat(BitmapFactory.decodeFile(photo.path) ?: return, quad)
+        photo.outputStream().use { flat.compress(Bitmap.CompressFormat.JPEG, 85, it) }
     }
 
     companion object {

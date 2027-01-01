@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import ai, backup, bonds, cas, connections, db, documents, exports, goals, groww, health, income, kite, ledger, phone, reminders, snapshots, sources, statement, telegram, usual, voice, wealth
+from . import ai, backup, bonds, cas, connections, db, documents, exports, goals, groww, health, income, kite, ledger, phone, reminders, snapshots, sources, statement, tasker, telegram, usual, voice, wealth
 
 STATIC_DIR = (Path(__file__).resolve().parent / "static").resolve()
 CONTENT_TYPES = {
@@ -371,8 +371,10 @@ ROUTES = [(method, re.compile(f"^{pattern}$"), handler) for method, pattern, han
     ("GET", "/api/connections", lambda r: (200, connections.status(r.conn))),
     ("GET", "/api/phone-form", lambda r: (200, phone.form(r.conn, r.who, copy=r.param("copy") == "1"))),
     ("GET", "/api/phone-form/sync", lambda r: (200, phone.sync(r.conn, r.who))),
+    ("GET", "/api/phone-form/app", lambda r: (200, phone.app_release())),
     ("GET", "/api/phone-form/mdr", lambda r: (200, Download(phone.MDR_NAME, "application/octet-stream", phone.mdr()))),
-    ("GET", "/api/phone-form/mdr/sync", lambda r: (200, phone.mdr_sync(r.conn))),
+    ("GET", "/api/phone-form/tasker", lambda r: (200, Download(tasker.NAME, "application/octet-stream", tasker.project()))),
+    ("GET", "/api/phone-form/setup", lambda r: (200, phone.setup_sync(r.param("file")))),
     ("GET", "/api/phone-form/phones", lambda r: (200, phone.phones(r.conn))),
     ("PUT", "/api/phone-form/address", lambda r: (200, phone.set_address(r.conn, r.who, r.body))),
     ("POST", "/api/phone-form/push", lambda r: (200, phone.push(r.conn, r.who, wait=phone.SCAN_WAIT, scan=True))),
@@ -479,14 +481,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class PhoneHandler(BaseHTTPRequestHandler):
-    """The Wi-Fi port: each person's phone form, their figures for Budgy's own app, and the MacroDroid
-    export, each behind its secret link, and nothing else."""
+    """The Wi-Fi port: each person's phone form, their figures for Budgy's own app, and the setup
+    files for MacroDroid and Tasker, each behind its secret link, and nothing else."""
 
     def do_GET(self):
         path = urlparse(self.path).path
         form = re.fullmatch(r"/phone/([\w-]{20,64})", path)
         today = re.fullmatch(r"/phone/([\w-]{20,64})/today", path)
-        setup = re.fullmatch(r"/mdr/([\w-]{20,64})/" + re.escape(phone.MDR_NAME), path)
+        setup = re.fullmatch(r"/setup/([\w-]{20,64})/(Budgy\.[a-z.]+)", path)
         seen = self.client_address[0]
         conn = db.connect()
         try:
@@ -496,7 +498,7 @@ class PhoneHandler(BaseHTTPRequestHandler):
             elif today:
                 body = phone.glance(conn, today[1], seen=seen)
             else:
-                body = phone.pulled_mdr(setup[1]) if setup else None
+                body = phone.pulled_setup(setup[1], setup[2]) if setup else None
         except db.ValidationError as exc:
             status, body, setup = 400, str(exc), None
         finally:
@@ -508,7 +510,7 @@ class PhoneHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         if setup:   # a file to keep, never shown
             self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Disposition", f'attachment; filename="{phone.MDR_NAME}"')
+            self.send_header("Content-Disposition", f'attachment; filename="{setup[2]}"')
             self.send_header("X-Content-Type-Options", "nosniff")
         else:
             self.send_header("Content-Type", "text/plain; charset=utf-8")

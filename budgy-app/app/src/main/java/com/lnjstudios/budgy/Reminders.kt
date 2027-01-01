@@ -66,7 +66,7 @@ class Reminders : BroadcastReceiver() {
             val minutes = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
             if (!settings.budgyOn || minutes !in settings.budgyAt..maxOf(settings.budgyAt + 60, 21 * 60)) return   // not in the night
             val today = Figures.day(c.timeInMillis)
-            val showing = Figures.last(context)?.reminders.orEmpty().filter { it.from <= today }
+            val showing = FormPage(context).reminders(Figures.last(context)).filter { it.from <= today }
             val told = settings.told
             val stages = showing.associateBy { it.key + if (it.day <= today) "@day" else "@soon" }
             if (stages.keys != told) settings.told = stages.keys

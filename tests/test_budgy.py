@@ -15,7 +15,7 @@ from unittest import mock
 
 os.environ["BUDGY_DB"] = os.path.join(tempfile.mkdtemp(), "test.db")
 
-from budgy import ai, bonds, cas, connections, db, demo, documents, goals, groww, health, income, kite, ledger, phone, prompts, reminders, server, sources, telegram, usual, voice, wealth  # noqa: E402
+from budgy import ai, bonds, cas, connections, db, demo, documents, goals, groww, health, income, kite, ledger, phone, prompts, reminders, server, sources, tasker, telegram, usual, voice, wealth  # noqa: E402
 import json  # noqa: E402
 
 
@@ -2768,7 +2768,7 @@ class VoiceTest(unittest.TestCase):
             called.append(url)
             phone.pulled(db.connect(), key, seen="192.168.1.23")
         r = phone.push(self.conn, self.me, fetch=phone_fetches, wait=2)
-        self.assertEqual((r["ok"], called), (True, ["http://192.168.1.23:8768/budgy-update"]))   # no link in it
+        self.assertEqual((r["ok"], r["by"], called), (True, "app", ["http://192.168.1.23:8768/budgy-update"]))   # no link in it
         # Budgy's app first; a phone without it has MacroDroid.
         called.clear()
 
@@ -2777,7 +2777,8 @@ class VoiceTest(unittest.TestCase):
                 called.append(url)
                 raise OSError("refused")
             phone_fetches(url, timeout)
-        self.assertTrue(phone.push(self.conn, self.me, fetch=only_macrodroid, wait=2)["ok"])
+        r = phone.push(self.conn, self.me, fetch=only_macrodroid, wait=2)
+        self.assertEqual((r["ok"], r["by"]), (True, "other"))      # so Prefs can say Budgy's app did not get it
         self.assertEqual(called, ["http://192.168.1.23:8768/budgy-update", "http://192.168.1.23:8080/budgy-update"])
         # A typed address (a name the router knows, here an address) is tried first, the seen one after.
         phone.set_address(self.conn, self.me, {"address": "http://192.168.1.40:8090/"})
@@ -2843,14 +2844,15 @@ class VoiceTest(unittest.TestCase):
         self.assertEqual(got["notes"], [[hashlib.sha256(w.encode()).hexdigest()[:16], *s] for w, s in
                                         zip(said, (["counted"], ["dropped"], ["waiting", 8000, -8000]))])   # what it was read as
         self.assertIn("Pay the maid", [r["title"] for r in got["reminders"]])
-        # Figures over the open Wi-Fi: only the day's limit and where to ask instead, when Tailscale is there to encrypt them.
+        # Figures over the open Wi-Fi: only the reminders, the day's limit and where to ask instead, when Tailscale is there to encrypt them.
         with mock.patch.object(phone, "tailscale_address", lambda: "100.64.0.9"):
-            bare = {"tailscale": "100.64.0.9:8767", "day": self.TODAY.isoformat(), "form": None, "limit_paise": None}
+            bare = {"tailscale": "100.64.0.9:8767", "day": self.TODAY.isoformat(), "form": None, "limit_paise": None, "reminders": got["reminders"]}
             self.assertEqual(phone.glance(self.conn, key, seen="192.168.1.23", today=self.TODAY), bare)
             income.set_income(self.conn, {"person_id": self.me, "amount": "60000", "payday": 1, "effective_from": f"{self.TODAY:%Y-%m}"})
             plan = income.plan(self.conn, self.TODAY.year, self.TODAY.month, who=self.me, today=self.TODAY)
             self.assertGreater(plan["today_paise"], 0)
-            self.assertEqual(phone.glance(self.conn, key, seen="192.168.1.23", today=self.TODAY), {**bare, "limit_paise": plan["today_paise"]})
+            now = phone.glance(self.conn, key, seen="192.168.1.23", today=self.TODAY)
+            self.assertEqual({**now, "reminders": None}, {**bare, "limit_paise": plan["today_paise"], "reminders": None})
             self.assertIn("notes", phone.glance(self.conn, key, seen="100.64.0.7", today=self.TODAY))
 
     def test_phone_update_link_serves_only_the_form(self):
@@ -2920,16 +2922,59 @@ class VoiceTest(unittest.TestCase):
         self.assertEqual(made["sharedScenes"][0]["sceneDescription"]["sceneConfig"]["backgroundColor"], -14539218)   # #22262e
         self.assertEqual(made["macroList"], export["macroList"])
         with mock.patch.object(phone, "lan_address", lambda: "192.168.1.9"):
-            setup = phone.mdr_sync(self.conn)
-        self.assertRegex(setup["url"], rf"^http://192\.168\.1\.9:{phone.LINK_PORT}/mdr/[\w-]+/Budgy\.mdr$")
+            setup = phone.setup_sync("Budgy.mdr")
+            project = phone.setup_sync("Budgy.prj.xml")
+            with self.assertRaises(db.ValidationError):
+                phone.setup_sync("budgy.db")
+        self.assertRegex(setup["url"], rf"^http://192\.168\.1\.9:{phone.LINK_PORT}/setup/[\w-]+/Budgy\.mdr$")
         self.assertIsNone(phone.pulled(self.conn, setup["url"].split("/")[-2]))   # each link opens only its own
         with urllib.request.urlopen(base + setup["url"].split(str(phone.LINK_PORT))[1]) as r:
             self.assertEqual((r.read(), r.headers["Content-Disposition"]), (phone.mdr(), 'attachment; filename="Budgy.mdr"'))
+        with urllib.request.urlopen(base + project["url"].split(str(phone.LINK_PORT))[1]) as r:
+            self.assertEqual((r.read(), r.headers["Content-Disposition"]), (tasker.project(), 'attachment; filename="Budgy.prj.xml"'))
         mdr_key = setup["url"].split("/")[-2]
-        for path in ("/phone/" + "x" * 32, "/api/meta", "/", "/index.html", f"/mdr/{key}/Budgy.mdr", f"/mdr/{mdr_key}/other.mdr"):
+        for path in ("/phone/" + "x" * 32, "/api/meta", "/", "/index.html", f"/setup/{key}/Budgy.mdr", f"/setup/{key}/Budgy.prj.xml", f"/setup/{mdr_key}/Budgy.db", f"/mdr/{mdr_key}/Budgy.mdr"):
             with self.assertRaises(urllib.error.HTTPError) as caught:
                 urllib.request.urlopen(base + path)
             self.assertEqual(caught.exception.code, 404, path)
+
+    def test_the_tasker_project(self):
+        import xml.etree.ElementTree as ET
+        root = ET.fromstring(tasker.project())
+        project = root.find("Project")
+        tasks = {t.find("id").text: t.find("nme").text for t in root.iter("Task")}
+        profiles = {p.find("id").text: p for p in root.iter("Profile")}
+        # Everything the project names is in the file, and every task it starts or performs is there: Tasker refuses it otherwise.
+        self.assertEqual(set(project.find("tids").text.split(",")), set(tasks))
+        self.assertEqual(set(project.find("pids").text.split(",")), set(profiles))
+        self.assertEqual([s.find("nme").text for s in root.iter("Scene")], [project.find("scenes").text])
+        for p in profiles.values():
+            self.assertTrue([m for m in ("mid0", "mid1") if p.find(m) is not None and p.find(m).text in tasks])
+        for a in root.iter("Action"):
+            if a.find("code").text == "130":
+                self.assertIn(a.find("Str").text, tasks.values())
+        # It answers where the QR, the pushes and the form's own closing call.
+        called = {e.find("Str[@sr='arg3']").text for e in root.iter("Event") if e.find("code").text == "2089"}
+        self.assertEqual(called, {"/budgy-update*", "/budgy-close"})
+        self.assertIn(f"localhost:{phone.PHONE_PORT}/budgy-update?", phone.SYNC)
+        self.assertIn(f"http://localhost:{phone.PHONE_PORT}/budgy-close", phone.TEMPLATE.read_text())
+        self.assertIn(phone.SAFE_LINK % phone.LINK_PORT, [c.find("rhs").text for c in root.iter("Condition")])
+        # Payments, and what only mentions one.
+        for text, pays in (("A/C X1234 debited by 120.00 trf to RAMESH", True), ("Rs 40 paid to METRO", True),
+                           ("123456 is your OTP for 500.00 paid to SWIGGY", False), ("Rs 200 received from ASHA", False),
+                           ("NACH debit of Rs 5000 paid", False)):
+            self.assertEqual(bool(re.match(tasker.PAYMENT, text)), pays, text)
+
+    def test_the_apps_newest_version(self):
+        said = json.dumps({"code": 11, "name": "0.10", "file": "Budgy-0.10.apk"}).encode()
+        got = phone.app_release(fetch=lambda url: said)
+        self.assertEqual((got["name"], got["url"]), ("0.10", phone.APP + "Budgy-0.10.apk"))
+
+        def offline(url):
+            raise OSError("no route")
+        for broken in (offline, lambda url: b"<html>"):
+            with self.assertRaisesRegex(db.ValidationError, "GitHub did not answer"):
+                phone.app_release(fetch=broken)
 
     def test_default_account_fills_in_with_a_warning(self):
         mou = db.add_person(self.conn, {"name": "Mou", "telegram": "4242"})["id"]

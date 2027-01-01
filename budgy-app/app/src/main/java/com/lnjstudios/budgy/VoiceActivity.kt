@@ -84,7 +84,7 @@ class VoiceActivity : Screen() {
 /** The languages this phone's own speech model can take, to pick one and fetch it. */
 fun Screen.speech(changed: () -> Unit) {
     val settings = Settings(this)
-    val sheet = Sheet(this, "Fill in amounts from voice", "Android's own speech reader does it on the phone. The laptop still listens to the note itself.")
+    val sheet = Sheet(this, "Fill in amounts from voice", "Android's own speech reader does it on the phone. The server still listens to the note itself.")
     val list = column(text("Asking Android…", 16f, R.color.dim).apply { setPadding(dp(4), dp(12), 0, dp(12)) })
     sheet.fill(list).foot(button("Close", main = false) { sheet.dismiss() })
     sheet.setOnDismissListener { changed() }
@@ -93,7 +93,7 @@ fun Screen.speech(changed: () -> Unit) {
         if (isDestroyed || !sheet.isShowing) return@languages
         list.removeAllViews()
         val all = Ears.LANGUAGES.filter { it.first in on || it.first in can }
-        if (all.isEmpty()) list.addView(text("This phone has none for English, Hindi or Bengali. Type the amount after recording, or leave it to the laptop.", 16f, R.color.dim))
+        if (all.isEmpty()) list.addView(text("This phone has none for English, Hindi or Bengali. Type the amount after recording, or leave it to the server.", 16f, R.color.dim))
         all.forEach { (key, name) ->
             val here = key in on
             var line: LinearLayout? = null

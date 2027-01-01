@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The logo's bird (ic_launcher_foreground.xml) hopping and blinking while Budgy is busy. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector android:width="108dp" android:height="108dp" android:viewportWidth="84" android:viewportHeight="84">
+            <group android:name="bird" android:translateX="8.5" android:translateY="8" android:pivotX="33" android:pivotY="57">
+                <path android:fillColor="#FFC53D" android:pathData="M33,11.5c7,-0.3 12,3 12,8.5 0,2.2 -0.8,4 -2.2,5.2 -1.6,-2 -4,-2.7 -9.8,-2.7z" />
+                <path android:fillColor="#FFFFFF" android:pathData="M16,19.5a10.5,10.5 0,0 1,21 0v5.53A16,16 0,1 1,36 57H20a4,4 0,0 1,-4 -4z" />
+                <group android:name="eye" android:pivotX="27.5" android:pivotY="19">
+                    <path android:fillColor="#0B3B36" android:pathData="M24.3,19a3.2,3.2 0,1 0,6.4 0a3.2,3.2 0,1 0,-6.4 0z" />
+                </group>
+                <group android:name="coin" android:pivotX="36.5" android:pivotY="41">
+                    <path android:fillColor="#FFC53D" android:pathData="M28.5,41a8,8 0,1 0,16 0a8,8 0,1 0,-16 0z" />
+                </group>
+            </group>
+        </vector>
+    </aapt:attr>
+    <target android:name="bird"><aapt:attr name="android:animation"><set>
+        <objectAnimator android:propertyName="translateY" android:duration="380" android:repeatCount="infinite" android:repeatMode="reverse" android:valueFrom="8" android:valueTo="2" android:interpolator="@android:interpolator/decelerate_quad" />
+        <objectAnimator android:propertyName="scaleY" android:duration="380" android:repeatCount="infinite" android:repeatMode="reverse" android:valueFrom="0.94" android:valueTo="1.03" android:interpolator="@android:interpolator/decelerate_quad" />
+    </set></aapt:attr></target>
+    <target android:name="eye"><aapt:attr name="android:animation">
+        <objectAnimator android:propertyName="scaleY" android:duration="1900" android:repeatCount="infinite">
+            <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
+                <keyframe android:fraction="0" android:value="1" /><keyframe android:fraction="0.86" android:value="1" />
+                <keyframe android:fraction="0.92" android:value="0.1" /><keyframe android:fraction="1" android:value="1" />
+            </propertyValuesHolder>
+        </objectAnimator>
+    </aapt:attr></target>
+    <target android:name="coin"><aapt:attr name="android:animation">
+        <objectAnimator android:propertyName="scaleX" android:duration="760" android:repeatCount="infinite" android:repeatMode="reverse" android:valueFrom="1" android:valueTo="0.15" android:interpolator="@android:interpolator/accelerate_decelerate" />
+    </aapt:attr></target>
+</animated-vector>

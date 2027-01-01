@@ -44,6 +44,8 @@ class Eye(private val screen: Screen, private val still: Boolean, private val tr
         }
     }
 
+    val running get() = session != null
+
     fun allowed() = screen.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
     /** Fills the box with the upright picture, cutting what is over instead of squeezing it. */

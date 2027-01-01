@@ -905,24 +905,56 @@ function foldCard(title, { key, actions = [], open: start = false, cls = "" }, .
   return card({ class: cls }, cardHead(title, ...actions, toggle), body);
 }
 
-// Set up MacroDroid: the owner's MacroDroid export (data/<db>-content), its form scene holding the
-// current loader. A QR downloads it on the phone over Wi-Fi; Download saves it here.
-async function configureMacroDroid() {
-  const s = await api("GET", "/api/phone-form/mdr/sync");
-  const code = el("div", { class: "qr", role: "img", "aria-label": "QR code to download the MacroDroid setup" });
-  code.innerHTML = s.svg;   // drawn by Budgy itself (phone.mdr_sync)
-  openInfo("Set up MacroDroid", code,
-    el("p", { class: "note", style: "margin-top:14px", text: "Scan it on the phone (same Wi-Fi), then import Budgy.mdr in MacroDroid's Export/Import." }),
-    el("div", { class: "sheet-extra" }, el("a", { class: "btn small", href: "/api/phone-form/mdr", download: "Budgy.mdr" }, icon("download"), "Download here")));
+// Automate Phone: the payment form for each person's phone (phone.py), built from what Budgy knows of
+// them now, through the app picked at the side (kept on this device): Budgy's own, or an automation app
+// set up by a file Budgy makes. The bot is the same for all of them. Only the selected person's phone;
+// everyone's under Everyone.
+const PHONE_APPS = [
+  { key: "budgy", label: "Budgy app", install: installBudgy,
+    about: "After each payment Budgy's app asks what it was, and it logs bills, voice notes and cash on the spot. Install it on each phone, then Sync to phone: scan the code once in the app. After that Budgy sends the phone its new form and reminders by itself each time it starts." },
+  { key: "tasker", label: "Tasker", store: "net.dinglisch.android.taskerm", file: "Budgy.prj.xml", download: "/api/phone-form/tasker",
+    about: "After each payment a form pops up on the phone. Install Tasker, set it up once with the button here, then scan Sync to phone with the phone's camera. After that Budgy sends the phone its new form by itself when it starts.",
+    steps: ["Scan it on the phone (same Wi-Fi) and download Budgy.prj.xml.", "In Tasker, hold the house at the bottom left, then Import Project. Go up to the Download folder and pick the file.", "Press the tick at the top, and allow what Tasker asks for: messages, notifications and accessibility (it notices GPay closing).", "For cash and the rest: add Tasker's Task Shortcut widget and pick Budgy add a spend."] },
+  { key: "macrodroid", label: "MacroDroid", store: "com.arlosoft.macrodroid", file: "Budgy.mdr", download: "/api/phone-form/mdr",
+    about: "After each payment a form pops up on the phone. Install MacroDroid, set it up once with the button here, then scan Sync to phone with the phone's camera. After that Budgy sends the phone its new form by itself when it starts.",
+    steps: ["Scan it on the phone (same Wi-Fi) and download Budgy.mdr.", "Import it in MacroDroid's Export/Import."] },
+];
+
+const qrBox = (svg, label) => {
+  const code = el("div", { class: "qr", role: "img", "aria-label": label });
+  code.innerHTML = svg;   // drawn by Budgy itself (phone._qr)
+  return code;
+};
+
+// Budgy's own app, from its GitHub: the newest version, as a QR for the phone.
+async function installBudgy() {
+  const a = await api("GET", "/api/phone-form/app");
+  openInfo(`Install Budgy ${a.name}`, qrBox(a.svg, "QR code to download Budgy's app"),
+    el("ol", { class: "note steps" },
+      el("li", { text: "Scan it on an Android phone. It downloads from Budgy's GitHub." }),
+      el("li", { text: "Open the file and allow installs from that browser when Android asks." }),
+      el("li", { text: "If Play Protect stops it: More details > Install anyway. Where that is not offered, install it from this computer with adb." })),
+    el("p", { class: "note", style: "margin-top:12px", text: "After that it updates itself." }),
+    el("div", { class: "sheet-extra" }, el("a", { class: "btn small", href: a.url }, icon("download"), "Download here")));
 }
 
-// Automate Phone: the payment form for each person's phone (phone.py), built from what Budgy knows of
-// them now, for the automation app picked at the side (kept on this device). The bot is the same for
-// all of them. Only the selected person's phone; everyone's under Everyone.
-const PHONE_APPS = [
-  { key: "macrodroid", label: "MacroDroid", store: "com.arlosoft.macrodroid" },
-  { key: "tasker", label: "Tasker", store: "net.dinglisch.android.taskerm" },
-];
+// Tasker's project or MacroDroid's macros: a QR downloads the file on the phone over Wi-Fi; Download saves it here.
+async function setUpApp(app) {
+  const s = await api("GET", `/api/phone-form/setup?file=${app.file}`);
+  openInfo(`Set up ${app.label}`, qrBox(s.svg, `QR code to download the ${app.label} setup`),
+    el("ol", { class: "note steps" }, app.steps.map((text) => el("li", { text }))),
+    el("div", { class: "sheet-extra" }, el("a", { class: "btn small", href: app.download, download: app.file }, icon("download"), "Download here")));
+}
+
+// A big tick over the whole page that fades by itself.
+function popTick(title, about) {
+  const pop = el("div", { class: "synced-over", role: "status" }, el("div", { class: "synced" },
+    el("span", { class: "synced-mark" }, svgTick()), el("b", { text: title }), el("small", { text: about })));
+  document.body.append(pop);
+  setTimeout(() => pop.classList.add("gone"), 1700);
+  setTimeout(() => pop.remove(), 2200);
+}
+
 // The phone form's own tick (phone_form.html's #done), drawn in as it appears.
 function svgTick() {
   const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -967,9 +999,8 @@ function phoneCard(bot) {
     });
   }
   refreshPhones();
-  const macrodroid = () => [
-    el("div", { class: "key-list" }, people.map((p) => el("div", { class: "key-row" },
-      el("div", { class: "row-title" }, `Configure MacroDroid for ${p.name}`, said.get(p.id)),
+  const rows = (app) => el("div", { class: "key-list" }, people.map((p) => el("div", { class: "key-row" },
+      el("div", { class: "row-title" }, `${app.label} on ${p.name}'s phone`, said.get(p.id)),
       el("button", { type: "button", class: "btn small", onclick: attempt(async () => {
         // Sandboxed and without the bot's token: it can be tried, nothing is sent.
         const page = el("iframe", { class: "phone-preview", sandbox: "allow-scripts", title: `${p.name}'s phone form` });
@@ -978,25 +1009,25 @@ function phoneCard(bot) {
       }) }, "Preview"),
       el("button", { type: "button", class: "btn small", onclick: attempt(async () => {
         const s = await api("GET", `/api/phone-form/sync?who=${p.id}`);
-        const code = el("div", { class: "qr", role: "img", "aria-label": `QR code to sync ${p.name}'s phone form` });
-        code.innerHTML = s.svg;   // drawn by Budgy itself (phone.sync)
+        const code = qrBox(s.svg, `QR code to sync ${p.name}'s phone form`);
         // Budgy asks the phone to fetch at once (when it knows where it is) and waits; scanning the
-        // QR does the same. Either way, the tick shows once the phone has fetched it.
+        // QR does the same. Either way, the tick pops up once the phone has fetched it.
         const status = el("div", { class: "phone-wait", role: "status" });
         const sheet = $("sheet");
         const wait = async () => {
           status.replaceChildren(el("span", { class: "spinner", "aria-hidden": "true" }),
-            el("span", { text: phones[p.id]?.seen || phones[p.id]?.address ? `Asking ${p.name}'s phone to update… or scan the code` : "Scan the code on the phone" }));
+            el("span", { text: phones[p.id]?.seen || phones[p.id]?.address ? `Asking ${p.name}'s phone to update… or scan the code` : app.key === "budgy" ? "Scan the code in Budgy's app on the phone" : "Scan the code on the phone" }));
           code.hidden = false;
           const r = await api("POST", `/api/phone-form/push?who=${p.id}`).catch((err) => ({ ok: false, said: err.message }));
           refreshPhones();
           if (!sheet.open || !sheet.contains(status)) return;   // closed meanwhile
-          if (r.ok) {
-            code.hidden = true;
-            status.replaceChildren(el("div", { class: "synced" },
-              el("span", { class: "synced-mark" }, svgTick()), el("b", { text: "Synced" }), el("small", { text: `${p.name}'s phone has the latest form` })));
+          // MacroDroid or Tasker, still on the phone, answers when Budgy's app does not.
+          const wrong = r.ok && app.key === "budgy" && r.by === "other" ? "Tasker or MacroDroid took it, not Budgy's app. Open Budgy on the phone, then try again." : r.ok ? "" : r.said;
+          if (!wrong) {
+            sheet.close();
+            popTick("Synced", `${p.name}'s phone has the latest form`);
           } else {
-            status.replaceChildren(el("span", { class: "due", text: r.said }), el("button", { type: "button", class: "btn small", onclick: wait }, "Try again"));
+            status.replaceChildren(el("span", { class: "due", text: wrong }), el("button", { type: "button", class: "btn small", onclick: wait }, "Try again"));
           }
         };
         openInfo(`Sync ${p.name}'s phone`, code, status,
@@ -1005,33 +1036,34 @@ function phoneCard(bot) {
               await navigator.clipboard.writeText(s.scan);   // what the QR says, so it carries the Tailscale address too
               toast("Update link copied");
             }) }, "Copy link"),
-            el("button", { type: "button", class: "btn small", onclick: attempt(async () => {
+            app.key === "macrodroid" && el("button", { type: "button", class: "btn small", onclick: attempt(async () => {
               const page = await get(p, true);
               await navigator.clipboard.writeText(page.html);
               toast(page.token ? "Copied with the bot token" : "Copied without a bot token: save it above first");
             }) }, "Copy HTML")),
-          el("p", { class: "note", style: "margin-top:12px", text: "To paste by hand: the Budgy form scene's Web View, HTML. That replaces its loader, so syncs stop until Budgy.mdr is imported again." }));
+          app.key === "macrodroid" && el("p", { class: "note", style: "margin-top:12px", text: "To paste by hand: the Budgy form scene's Web View, HTML. That replaces its loader, so syncs stop until Budgy.mdr is imported again." }));
         wait();
-      }) }, "Sync to phone"))))];
-  const tasker = () => [el("p", { class: "empty", style: "padding:10px 0", text: "Tasker is not set up in Budgy yet. Its setup will live here." })];
-  const panel = el("div"), buttons = el("div", { style: "display:flex; gap:12px" });
-  let app = localStorage.getItem("budgy.phoneApp") || "macrodroid";
+      }) }, "Sync to phone"))));
+  const panel = el("div"), about = el("p", { class: "note" }), buttons = el("div", { style: "display:flex; gap:12px" });
+  let key = localStorage.getItem("budgy.phoneWith") || "budgy";
   const draw = () => {
-    const picked = PHONE_APPS.find((a) => a.key === app) || PHONE_APPS[0];
+    const app = PHONE_APPS.find((a) => a.key === key) || PHONE_APPS[0];
+    about.textContent = app.about;
     buttons.replaceChildren(
-      el("a", { class: "btn small", href: `https://play.google.com/store/apps/details?id=${picked.store}`, target: "_blank", rel: "noopener" }, "Install"),
-      picked.key === "macrodroid" && el("button", { type: "button", class: "btn small primary", onclick: attempt(configureMacroDroid) }, "Set up MacroDroid"));
-    panel.replaceChildren(...(picked.key === "tasker" ? tasker() : macrodroid()));
+      app.install ? el("button", { type: "button", class: "btn small primary", onclick: attempt(app.install) }, "Install")
+        : el("a", { class: "btn small", href: `https://play.google.com/store/apps/details?id=${app.store}`, target: "_blank", rel: "noopener" }, "Install"),
+      app.file ? el("button", { type: "button", class: "btn small primary", onclick: attempt(() => setUpApp(app)) }, `Set up ${app.label}`) : "");
+    panel.replaceChildren(rows(app));
   };
-  const picker = el("select", { class: "input select", "aria-label": "Automation app on the phone", style: "width:auto",
-    onchange: (e) => { app = e.target.value; localStorage.setItem("budgy.phoneApp", app); draw(); } },
-    PHONE_APPS.map((a) => el("option", { value: a.key, text: a.label, selected: a.key === app })));
+  const picker = el("select", { class: "input select", "aria-label": "App on the phone", style: "width:auto",
+    onchange: (e) => { key = e.target.value; localStorage.setItem("budgy.phoneWith", key); draw(); } },
+    PHONE_APPS.map((a) => el("option", { value: a.key, text: a.label, selected: a.key === key })));
   draw();
   return foldCard("Automate Phone", { key: "phone" },
-    el("p", { class: "note", text: "After each payment, a form pops up on the phone and logs it to your Telegram group in a couple of taps. Install the automation app, set it up once and scan Sync to phone. After that Budgy sends the phone its new form by itself when it starts, if your accounts or categories changed; Sync to phone sends it at once." }),
+    about,
     bot && el("div", { class: "key-list" }, keyRow(bot)),
     el("div", { class: "key-list" }, el("div", { class: "key-row" },
-      el("div", { class: "row-title", style: "display:flex; align-items:center; gap:12px" }, "Configure an automation app", picker), buttons)),
+      el("div", { class: "row-title", style: "display:flex; align-items:center; gap:12px" }, "App on the phone", picker), buttons)),
     panel);
 }
 

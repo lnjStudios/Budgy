@@ -59,7 +59,7 @@ fun Screen.heard(file: File, seconds: Long, alert: String, about: String = "", a
     val known = Notes.line(about, "Amount") ?: Alerts.amount(alert)
     val words = text("", 20f, weight = 500).apply { setPadding(dp(4), dp(10), dp(4), dp(2)) }
     val box = amountBox(known.orEmpty())
-    val sheet = Sheet(this, "I heard this", "${Mic.clock(seconds)} recorded. The laptop listens to it properly, so a wrong word here is fine.")
+    val sheet = Sheet(this, "I heard this", "${Mic.clock(seconds)} recorded. The server listens to it properly, so a wrong word here is fine.")
     val rest = (listOfNotNull(Notes.line(about, "Note")) + Notes.rest(about).lines().map { it.substringAfter(": ") }).filter { it.isNotBlank() }.joinToString(" · ")
     sheet.fill(words, *listOfNotNull(rest.takeIf { it.isNotEmpty() }?.let { text("With it: $it", 15f, R.color.dim).apply { setPadding(dp(4), dp(8), dp(4), 0) } }).toTypedArray(),
         text("How much", 14f, R.color.dim, 500).apply { setPadding(dp(4), dp(16), 0, 0) }, box)
@@ -82,7 +82,7 @@ fun Screen.heard(file: File, seconds: Long, alert: String, about: String = "", a
 /** Shows what the phone's own speech reader hears in a recording, if it has one for the language picked. */
 private fun Screen.listen(file: File, shown: android.widget.TextView, still: () -> Boolean, heard: (String) -> Unit) {
     val language = Settings(this).speech
-    val none = "The laptop will make it out."
+    val none = "The server will make it out."
     if (!Ears.there(this)) { shown.text = none; return }
     shown.text = "Listening back…"
     Ears.languages(this) { on, can ->
@@ -95,7 +95,7 @@ private fun Screen.listen(file: File, shown: android.widget.TextView, still: () 
         shown.setOnClickListener(null); shown.isClickable = false
         Ears.hear(this, file, language) { words ->
             if (!still()) return@hear
-            shown.text = if (words == null) "I could not make it out. The laptop will." else "“$words”"
+            shown.text = if (words == null) "I could not make it out. The server will." else "“$words”"
             words?.let(heard)
         }
     }

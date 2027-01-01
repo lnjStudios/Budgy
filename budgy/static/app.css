@@ -923,6 +923,12 @@ button.entry-link { text-align: left; }
 .synced-mark { width: 96px; height: 96px; padding: 26px; border-radius: 50%; box-shadow: var(--raised); color: var(--accent); margin-bottom: 12px; animation: synced-pop 0.35s ease-out; }
 .synced-mark svg { width: 100%; height: 100%; display: block; }
 .synced-mark path { stroke-dasharray: 1; stroke-dashoffset: 1; animation: synced-draw 0.45s 0.2s ease-out forwards; }
+.synced-over { position: fixed; inset: 0; z-index: 200; display: grid; place-content: center; text-align: center; font-size: 18px;
+  background: color-mix(in srgb, var(--bg) 92%, transparent); transition: opacity 0.45s; animation: synced-in 0.2s ease-out; }
+.synced-over.gone { opacity: 0; pointer-events: none; }
+.synced-over .synced-mark { width: 140px; height: 140px; padding: 38px; }
+.steps { margin: 16px 0 0; padding-left: 20px; display: grid; gap: 6px; text-align: left; }
+@keyframes synced-in { from { opacity: 0; } }
 @keyframes synced-pop { from { transform: scale(0.6); opacity: 0; } }
 @keyframes synced-draw { to { stroke-dashoffset: 0; } }
 @media (prefers-reduced-motion: reduce) { .synced-mark, .synced-mark path { animation: none; stroke-dashoffset: 0; } }

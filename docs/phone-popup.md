@@ -1,4 +1,4 @@
-# Payment popups on the phone (MacroDroid)
+# Payment popups on the phone (Budgy's app, Tasker, MacroDroid)
 
 Every payment asks "what was it?" and posts a short message to the household's Telegram group through a
 bot. Budgy reads it like any other note, under the person it names, and it waits in
@@ -16,7 +16,15 @@ popup; it waits for a look. With no date, the day it was sent counts. The older 
 `Koustav | 150 | SBI | RAMESH KUMAR | Lunch`, still works. The name is the person's name in Budgy (the first name will do
 when only one person has it). With no account, Budgy uses that person's default account and flags it.
 
-The phone side is one MacroDroid export, `Budgy.mdr`: six macros, one scene and four variables
+Three apps can do the phone's side; pick one in **Prefs > Automation > Automate Phone**, and keep only that
+one on a phone, or a payment asks twice:
+
+- **Budgy's own app**: Install (a QR), allow what it asks for, Sync to phone. It needs nothing below but the
+  group and the bot.
+- **Tasker**: [its project](#with-tasker), written by Budgy.
+- **MacroDroid**: the rest of this page.
+
+The MacroDroid side is one export, `Budgy.mdr`: six macros, one scene and four variables
 ([what's in it](#whats-in-budgymdr)). Import it, then [make it yours](#make-it-yours): which payment
 apps it watches, when it reminds you.
 
@@ -55,6 +63,26 @@ The bot needs somewhere to post, and Budgy must read the same place, so popups n
    open the link. The form arrives with their accounts, categories, usual day and the bot's token.
 
 A MacroDroid export can hold the bot token in plain text, and the sync link fetches it: keep both private.
+
+### With Tasker
+
+1. Group and bot as above, then **Set up Tasker**: scan its QR on the phone (same Wi-Fi) and download `Budgy.prj.xml`.
+2. In Tasker, hold the house at the bottom left > **Import Project**, and pick the file from Download.
+3. Press the tick at the top and allow what Tasker asks for: SMS, notifications, and accessibility (it notices GPay closing).
+4. **Sync to phone**, and scan that QR with the phone's camera.
+
+| Profile | What it does |
+|---|---|
+| **Budgy bank message** | An SMS that matches [the payment regex](#the-payment-regex): a notification "Budgy heard from *bank*", tapped it opens the form filled in |
+| **Budgy payment app closed** | GPay closed: "Made any payments?". For other apps hold the GPay condition > Edit, and tick yours |
+| **Budgy commute** | "Commute today?" at 10:00, Monday to Friday: change the time and days in its conditions |
+| **Budgy tapped** | Opens the form from those notifications |
+| **Budgy update**, **Budgy close** | The same HTTP requests as MacroDroid's `budgy-update` and `budgy-close`, on port 8080 |
+
+For cash, add Tasker's **Task Shortcut** widget with the task **Budgy add a spend**. Unlike the MacroDroid macro,
+the Tasker one also reads SMS from people in your contacts. The form is kept in `%BUDGY_PAGE`, this phone's link in
+`%BUDGY_LINK` and the message in `%BUDGY_ALERT`: keep those names, the scene **Budgy form** and the two request paths.
+Tried on Tasker 6.7 on an Android emulator, not yet with a real bank SMS or GPay.
 
 ### What's in Budgy.mdr
 

@@ -17,6 +17,9 @@
     <color name="spend">#DF5D5E</color>
     <color name="spend_text">#B23C3E</color>
     <color name="press">#220E8F80</color>
+    <!-- Buttons on top of a picture, the same in both. -->
+    <color name="over">#99101418</color>
+    <color name="on_over">#FFFFFF</color>
     <style name="Theme.Budgy" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:colorAccent">@color/accent</item>
         <item name="android:statusBarColor">@color/background</item>

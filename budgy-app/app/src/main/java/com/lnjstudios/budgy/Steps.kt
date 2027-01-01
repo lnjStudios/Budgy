@@ -26,7 +26,7 @@ class Step(val name: String, val why: String, val done: Boolean, val popup: Bool
 
 class Steps(private val screen: Screen, private val changed: () -> Unit) {
     fun all() = listOfNotNull(
-        Step(FORM, "On the laptop open Prefs > Automation > Automate Phone > Sync to phone. Paste your link here, or use the QR.", FormPage(screen).ready, open = ::askLink),
+        Step("Budgy's form", "On the server open Prefs > Automation > Automate Phone > Sync to phone. Paste your link here, or use the QR.", FormPage(screen).ready, open = ::askLink),
         Step("Notifications", "To ask you what a payment was, and to remind you.", Build.VERSION.SDK_INT < 33 || has(Manifest.permission.POST_NOTIFICATIONS), true) { screen.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1) },
         Step("Bank SMS", "Reads the amount and shop from bank messages. They stay on this phone.", has(Manifest.permission.RECEIVE_SMS), true) { screen.requestPermissions(arrayOf(Manifest.permission.RECEIVE_SMS), 2) },
         Step("Payment app alerts", "Turn on notification access for Budgy. It reads only the payment apps you pick.", listening()) {
@@ -71,7 +71,7 @@ class Steps(private val screen: Screen, private val changed: () -> Unit) {
 
     fun askLink() {
         typed = null
-        val sheet = Sheet(screen, "Connect to Budgy", "On the laptop: Prefs > Automation > Automate Phone > Sync to phone")
+        val sheet = Sheet(screen, "Connect to Budgy", "On the server: Prefs > Automation > Automate Phone > Sync to phone")
         sheet.fill(*ways(sheet::dismiss)).show()
     }
 
@@ -89,8 +89,6 @@ class Steps(private val screen: Screen, private val changed: () -> Unit) {
             }
         }
     }
-
-    companion object { const val FORM = "Budgy's form" }
 
     private val settings = Settings(screen)
     private val own = Uri.parse("package:${screen.packageName}")

@@ -21,7 +21,7 @@ class Figures(json: String, val at: Long) {
     val everyday = o.getLong("everyday_paise")
     val fixed = o.getLong("fixed_paise")
     val entries = o.getJSONArray("entries").objects().map { Line(it.getString("day"), it.getString("kind"), it.getString("name"), it.text("category"), it.text("account"), it.getLong("amount_paise")) }
-    val reminders = o.getJSONArray("reminders").objects().map { Due(it.getString("key"), it.getString("title"), if (it.isNull("amount_paise")) null else it.getLong("amount_paise"), it.getString("day"), it.getString("from")) }
+    val reminders = dues(o.getJSONArray("reminders"))
     /** Hash of a message this phone sent -> waiting, counted (in the figures) or dropped. */
     val notes = o.getJSONArray("notes").let { a -> List(a.length()) { a.getJSONArray(it) } }.associate { it.getString(0) to it.getString(1) }
 
@@ -37,6 +37,7 @@ class Figures(json: String, val at: Long) {
     companion object {
         private fun JSONArray.objects() = List(length()) { getJSONObject(it) }
         private fun JSONObject.text(name: String) = if (isNull(name)) "" else getString(name)
+        fun dues(all: JSONArray) = all.objects().map { Due(it.getString("key"), it.getString("title"), if (it.isNull("amount_paise")) null else it.getLong("amount_paise"), it.getString("day"), it.getString("from")) }
         private fun file(context: Context) = File(context.filesDir, "figures.json")
 
         @Volatile private var kept: Figures? = null
@@ -45,7 +46,7 @@ class Figures(json: String, val at: Long) {
         } catch (e: org.json.JSONException) { null }
 
         fun keep(context: Context, json: String) {
-            val fresh = try { Figures(json, System.currentTimeMillis()) } catch (e: org.json.JSONException) { throw IOException("Budgy sent something else. Update Budgy on the laptop.") }
+            val fresh = try { Figures(json, System.currentTimeMillis()) } catch (e: org.json.JSONException) { throw IOException("Budgy sent something else. Update Budgy on the server.") }
             val aside = File(file(context).path + ".new")
             aside.writeText(json)
             if (!aside.renameTo(file(context))) throw IOException("The figures could not be saved.")

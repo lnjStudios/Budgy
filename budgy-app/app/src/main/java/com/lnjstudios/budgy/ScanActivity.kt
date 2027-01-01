@@ -124,7 +124,7 @@ class ScanActivity : Screen() {
 
     companion object {
         private const val PICTURE = "picture"
-        private const val POINT = "Point at the QR on the laptop:\nPrefs > Automation > Automate Phone > Sync to phone"
+        private const val POINT = "Point at the QR on the server:\nPrefs > Automation > Automate Phone > Sync to phone"
         fun intent(screen: Activity, picture: Boolean) = Intent(screen, ScanActivity::class.java).putExtra(PICTURE, picture)
 
         /** The words in the QR, dark on light or light on dark; null when there is none. */

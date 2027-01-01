@@ -113,9 +113,10 @@ Only the first step is needed; each one after it is optional and builds on the o
 3. **Instant Popups on the phone** (needs the group):
    1. Make a bot with **@BotFather** and add it to the group.
    2. Paste its token in **Prefs > Automation > Automate Phone**.
-   3. Install **MacroDroid** on each phone, then **Set up MacroDroid** (scan, import) and **Sync to phone** for each person. <br>
+   3. Pick the app on the phone: **Budgy's own** (Install, scan, allow what it asks), **Tasker** or **MacroDroid**
+      (Install, then Set up: scan, import). Then **Sync to phone** for each person. <br>
    Step by step, and how to swap the watched apps: [docs/phone-popup.md](docs/phone-popup.md).<br>
-_Budgy also has a built-in MacroDroid configuration, which you can scan and download!_
+_The Tasker and MacroDroid setups are one file each, which you scan and download from that page._
 4. **Investments.** Connect Kite or Groww in **Prefs > Categories > Brokers**. For a CAS or Wint's report,
    press the sync button on that card in Wealth and drop the file.
 5. **Backups.** In **Prefs > General > Backup**, press **Show key** and save it in your password manager.
@@ -184,11 +185,12 @@ Start with the demo: every screen works on made-up data. Then check the parts th
 
 #### Instant Popups on the phone
 
-- **A popup after every payment.** A MacroDroid (or Tasker) form on each phone logs the spend through a Telegram bot in a couple of taps, under the right person. 
+- **A popup after every payment.** A form on each phone (in Budgy's own Android app, Tasker or MacroDroid) logs the spend through a Telegram bot in a couple of taps, under the right person. 
 <br>*This form is not static: it updates when you add categories or tags, so it keeps all the features of Budgy's Spend page right at your fingertips. Budgy updates the phones' forms over Wi-Fi automatically, as long as the server and the phone are on the same network, be it LAN or VPN / Tailscale.* 
-  - One-time setup: scan & download `Budgy.mdr` > open it with MacroDroid > Import all. That's it. They watch bank SMS (any SMS app: Google Messages, Samsung, Truecaller) and your UPI app closing, give a daily "commute today?" 
-  - Add a home-screen widget: long-press the home screen > Add widget > MacroDroid Custom > choose Budgy. <br>Built for the spend you suddenly remember.
-  - Don't use GPay? Swap it for Paytm, PhonePe, BHIM or your bank's app in one trigger. Banks that alert by notification instead of SMS get one more trigger. All of it is in [docs/phone-popup.md](docs/phone-popup.md#make-it-yours).
+  - One-time setup: Budgy's app is one scan; for Tasker or MacroDroid scan & download one file and import it. They watch bank SMS (any SMS app: Google Messages, Samsung, Truecaller) and your UPI app closing, give a daily "commute today?" 
+  - Budgy's app also scans bills (and crops them), takes voice notes, and shows the day's figures and reminders.
+  - Add a home-screen button: from Settings in Budgy's app, Tasker's Task Shortcut widget, or MacroDroid's Custom widget. <br>Built for the spend you suddenly remember.
+  - Don't use GPay? Pick Paytm, PhonePe, BHIM or your bank's app instead. Banks that alert by notification instead of SMS get one more trigger. All of it is in [docs/phone-popup.md](docs/phone-popup.md#make-it-yours).
 - **Missed a day?** Fill it from your usual day (commute, lunch, tiffin…) in one tap.
 
 
@@ -332,7 +334,8 @@ The banner and screenshots are made by scripts too: [make_banner.py](docs/assets
 - [ ] Statements from other banks
 - [ ] "Cash in hand 340": square up cash in one sentence
 - [ ] `/left`, `/owed`, `/pending` in the chat
-- [ ] Budgy's own phone app, replacing MacroDroid and Telegram
+- [X] Budgy's own Android app, in place of MacroDroid or Tasker
+- [ ] The app talking to Budgy directly, in place of Telegram
 
 ---
 

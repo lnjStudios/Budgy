@@ -43,7 +43,7 @@ class TodayActivity : Screen() {
             Reminders.ring(app)
             runOnUiThread { asking = false; trouble = said; if (!isDestroyed) draw() }
         }
-        status?.text = "Asking the laptop…"
+        status?.text = "Asking the server…"
     }
 
     private fun draw() {
@@ -62,20 +62,20 @@ class TodayActivity : Screen() {
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(18) })
         list.addView(text(when {
             !FormPage(this).ready -> "Not connected to Budgy yet: open Settings"
-            last == null -> trouble ?: "Nothing from the laptop yet"
-            else -> "From the laptop ${ago(last.at)}" + (trouble?.let { ". $it" } ?: "")
+            last == null -> trouble ?: "Nothing from the server yet"
+            else -> "From the server ${ago(last.at)}" + (trouble?.let { ". $it" } ?: "")
         }, 14f, R.color.dim).apply { setPadding(dp(4), dp(16), dp(4), dp(4)); press(12, ::refresh); status = this })
 
         val missing = Steps(this, ::draw).all().filterNot { it.done || it.extra }
         if (settings.welcomed && missing.isNotEmpty())
             list.addView(card(row("Setup is not finished", missing.joinToString { it.name }, "Fix") { startActivity(Intent(this, SetupActivity::class.java)) }))
 
-        Update.ready(this)?.let { new -> list.addView(card(updateRow(new))) }
+        Update.ready(this)?.let { new -> list.addView(card(row("Budgy ${new.name} is here", new.news, "Update") { startActivity(Intent(this, UpdateActivity::class.java)) })) }
 
         section("What were these?", Notices.waiting(this).map { row(it.title, it.text, "Log it") { startActivity(FormActivity.intent(this, it.alert, it.id)) } })
 
         val day = Figures.day(now)
-        section("Reminders", last?.reminders.orEmpty().filter { it.from <= day }.map { row(it.title, (if (it.day < day) "Since " else "") + dayWords(it.day), it.amount?.let(::inr).orEmpty(), R.color.text) })
+        section("Reminders", FormPage(this).reminders(last).filter { it.from <= day }.map { row(it.title, (if (it.day < day) "Since " else "") + dayWords(it.day), it.amount?.let(::inr).orEmpty(), R.color.text) })
 
         // Older than this, the laptop no longer says what became of them.
         val mine = Figures.uncounted(last, made.filter { it.madeAt > now - 28 * DateUtils.DAY_IN_MILLIS })
@@ -104,7 +104,7 @@ class TodayActivity : Screen() {
         addView(text(inr(if (left == null) n.spentToday else Math.abs(left)), 48f, if (over) R.color.spend_text else R.color.text, 600))
         addView(text(when {
             left != null -> if (n.dayFree > 0) "${inr(n.spentToday)} spent of ${inr(n.dayFree)}" else "This month's money is used up"
-            last == null -> "What is left for today shows after the first sync with the laptop"
+            last == null -> "What is left for today shows after the first sync with the server"
             else -> "Set your income in Budgy's Plan to see what is left for today"
         }, 16f, R.color.dim))
         if (left != null) addView(meter(if (n.dayFree > 0) n.spentToday.toFloat() / n.dayFree else 1f, over))

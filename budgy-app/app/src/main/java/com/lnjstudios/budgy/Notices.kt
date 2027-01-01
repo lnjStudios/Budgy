@@ -49,6 +49,15 @@ object Notices {
         if (new || (shown != null && shown.text != lines)) show(context, Notice(BUDGY, "budgy", if (due.size == 1) due[0].title else "${due.size} reminders", lines), quiet = !new)
     }
 
+    /** Sync to phone was pressed while Budgy was closed: said, and gone by itself. */
+    fun synced(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel("synced", "Synced with Budgy", NotificationManager.IMPORTANCE_HIGH).apply { setShowBadge(false); setSound(null, null) })
+        manager.notify(1005, Notification.Builder(context, "synced").setSmallIcon(R.drawable.ic_notify).setColor(context.getColor(R.color.brand))
+            .setContentTitle("Synced").setContentText("This phone has Budgy's latest form").setTimeoutAfter(6_000).setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(context, 1005, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build())
+    }
+
     /** What still waits for the form, latest first. */
     fun waiting(context: Context) = all(context).filter { it.kind != "budgy" }.sortedByDescending { it.at }
 

@@ -7,8 +7,6 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
 import android.text.format.DateUtils
-import android.widget.LinearLayout
-import android.widget.TextView
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
@@ -16,22 +14,25 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
-import kotlin.concurrent.thread
 
 /** New versions, from the app-release branch on Budgy's GitHub (`./run.sh release` puts them there): latest.json says which is the newest and
- *  its hash. Installed by itself while Budgy is out of sight, where Android allows that; else home offers it. Android takes only one signed with our key. */
+ *  its hash. Installed by itself while Budgy is out of sight, where Android allows that; else home offers it (UpdateActivity). Android takes only one signed with our key. */
 class Update(val code: Int, val name: String, private val file: String, private val sha256: String, val news: String) {
 
-    /** Fetches, checks and hands it to Android; throws an IOException worded for the user. Not on the main thread. */
-    fun install(context: Context) = synchronized(Update) {
+    /** Fetches, checks and hands it to Android; throws an IOException worded for the user. Not on the main thread. `got`: how much of it is here. */
+    fun install(context: Context, got: (Float) -> Unit = {}) = synchronized(Update) {
         val apk = File(context.cacheDir, "update.apk")
         if (!apk.exists() || hash(apk) != sha256) {
-            connect(file).run { try { inputStream.use { i -> apk.outputStream().use(i::copyTo) } } catch (e: IOException) { throw IOException("The update did not come through. Try again.") } finally { disconnect() } }
+            connect(file).run { try { inputStream.use { i -> apk.outputStream().use { o ->
+                val b = ByteArray(65_536); var n = 0L; var told = 0
+                while (true) { val k = i.read(b); if (k < 0) break; o.write(b, 0, k); n += k; val now = if (contentLength > 0) (n * 99 / contentLength).toInt() else 0; if (now != told) { told = now; got(now / 100f) } }
+            } } } catch (e: IOException) { throw IOException("The update did not come through. Try again.") } finally { disconnect() } }
             if (hash(apk) != sha256) { apk.delete(); throw IOException("The update came through damaged. Try again.") }
         }
         val about = context.packageManager.getPackageArchiveInfo(apk.path, 0)
         @Suppress("DEPRECATION")
         if (about?.packageName != context.packageName || about.versionCode <= BuildConfig.VERSION_CODE) { apk.delete(); throw IOException("That is not a newer Budgy.") }
+        got(1f)
         val installer = context.packageManager.packageInstaller
         installer.mySessions.forEach { try { installer.abandonSession(it.sessionId) } catch (e: SecurityException) { /* already done */ } }
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -53,7 +54,9 @@ class Update(val code: Int, val name: String, private val file: String, private 
         fun lookedAt(context: Context) = prefs(context).getLong("at", 0)
         /** Why the last try did not go through. */
         fun wrong(context: Context): String? = prefs(context).getString("wrong", null)
-        fun failed(context: Context, why: String) = prefs(context).edit().putString("wrong", why).apply()
+        fun failed(context: Context, why: String) { prefs(context).edit().putString("wrong", why).apply(); told?.invoke() }
+        /** The update page, while it is in sight: told when one failed. */
+        @Volatile var told: (() -> Unit)? = null
 
         /** The newer version last heard of, or null. */
         fun ready(context: Context): Update? = prefs(context).getString("latest", null)?.let(::read)?.takeIf { it.code > BuildConfig.VERSION_CODE }
@@ -87,18 +90,6 @@ class Update(val code: Int, val name: String, private val file: String, private 
             d.digest().joinToString("") { "%02x".format(it) }
         }
     }
-}
-
-/** A new version to take now; asked for afresh first, as it may have been replaced since. */
-fun Screen.updateRow(new: Update): LinearLayout {
-    var line: LinearLayout? = null
-    fun about(words: String) { ((line!!.getChildAt(0) as LinearLayout).getChildAt(1) as TextView).text = words }
-    line = row("Budgy ${new.name} is ready", Update.wrong(this) ?: new.news.ifEmpty { "Budgy closes while it installs" }, "Update") {
-        about("Getting it. Budgy closes by itself while it installs…")
-        val app = applicationContext
-        thread { try { (try { Update.look(app) } catch (e: IOException) { null } ?: new).install(app) } catch (e: IOException) { Update.failed(app, e.message!!); runOnUiThread { about(e.message!!) } } }
-    }
-    return line
 }
 
 /** What Android says of an install. When it went through, Budgy is already gone and started afresh. */

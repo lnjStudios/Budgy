@@ -21,7 +21,6 @@ class PaymentListener : NotificationListenerService() {
     private var handler: Handler? = null
     private var seenTo = 0L
     private lateinit var visits: Visits
-    private var bell: Bell? = null
 
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -39,7 +38,7 @@ class PaymentListener : NotificationListenerService() {
         thread = HandlerThread("payment-apps").also { it.start(); handler = Handler(it.looper) }
         registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) })
         handler?.post(look)
-        bell = Bell(applicationContext).also { it.start() }
+        Bell.open(this)
     }
 
     override fun onListenerDisconnected() = stop()
@@ -50,7 +49,6 @@ class PaymentListener : NotificationListenerService() {
         unregisterReceiver(screen)
         handler?.removeCallbacksAndMessages(null)
         running.quitSafely()
-        bell?.stop(); bell = null
         thread = null; handler = null
     }
 
