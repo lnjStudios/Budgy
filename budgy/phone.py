@@ -505,7 +505,7 @@ def pulled_setup(key, name):
 
 # ---------- Budgy's own app ----------
 
-APP = "https://raw.githubusercontent.com/lnjStudios/Budgy/app-release/"     # where `budgy-app/run.sh release` puts it
+APP = "https://github.com/lnjStudios/Budgy/releases/latest/download/"     # where `budgy-app/run.sh release` puts it
 
 
 def app_release(fetch=None):

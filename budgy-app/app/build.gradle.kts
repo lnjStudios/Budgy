@@ -14,8 +14,8 @@ android {
         applicationId = "com.lnjstudios.budgy"   // registered with Google: never change it
         minSdk = 26
         targetSdk = 36
-        versionCode = providers.gradleProperty("code").getOrElse("15").toInt()   // -Pcode only to test updating
-        versionName = "0.14"
+        versionCode = providers.gradleProperty("code").getOrElse("16").toInt()   // -Pcode only to test updating
+        versionName = "0.15"
         // Tests send to a stand-in: -PtelegramApi=http://10.0.2.2:18999
         buildConfigField("String", "TELEGRAM", "\"${providers.gradleProperty("telegramApi").getOrElse("https://api.telegram.org")}\"")
     }
@@ -39,7 +39,7 @@ android {
             applicationIdSuffix = ".debug"   // sits beside the real app, signed with the debug key
         }
         release {
-            buildConfigField("String", "UPDATES", "\"https://raw.githubusercontent.com/lnjStudios/Budgy/app-release\"")   // ./run.sh release puts them there
+            buildConfigField("String", "UPDATES", "\"https://github.com/lnjStudios/Budgy/releases/latest/download\"")   // ./run.sh release puts them there
             signingConfig = signingConfigs.findByName("release")
         }
     }

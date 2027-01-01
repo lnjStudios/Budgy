@@ -17,7 +17,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
-/** New versions, from the app-release branch on Budgy's GitHub (`./run.sh release` puts them there): latest.json says which is the newest and
+/** New versions, from Budgy's newest GitHub release (`./run.sh release` puts them there): latest.json says which is the newest and
  *  its hash. Installed by itself while Budgy is out of sight, where Android allows that; else home offers it (UpdateActivity). Android takes only one signed with our key. */
 class Update(val code: Int, val name: String, private val file: String, private val sha256: String, val news: String) {
 
@@ -85,7 +85,7 @@ class Update(val code: Int, val name: String, private val file: String, private 
             val said = try { c.inputStream.bufferedReader().use { it.readText() } }
                 catch (e: IOException) { throw IOException(if (online.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) "Couldn't reach GitHub. Try again later." else "No internet connection") } finally { c.disconnect() }
             read(said) ?: throw IOException("Unexpected answer from GitHub. Try again later.")
-            prefs(context).edit().putString("latest", said).putLong("at", System.currentTimeMillis()).remove("problem").apply()
+            prefs(context).edit().putString("latest", said).putLong("at", System.currentTimeMillis()).remove("problem").remove("wrong").apply()   // an old failure to install says nothing now
             ready(context)
         } catch (e: IOException) { prefs(context).edit().putString("problem", e.message).apply(); throw e }
 

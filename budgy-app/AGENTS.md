@@ -102,8 +102,9 @@ In use on the owner's OnePlus; GPay itself, OxygenOS, Funtouch and what Play Pro
 - `com.lnjstudios.budgy` is registered with Google (limited distribution) under one key: never change either.
 - The key is `~/.android-keys/budgy.jks`, alias `budgy`. Release builds read `BUDGY_KEYSTORE` and
   `BUDGY_KEY_PASSWORD` from `~/.gradle/gradle.properties`; without them the release APK is unsigned.
-  `./run.sh apk` builds the one to install by hand; `./run.sh release "what is new"` also pushes it to GitHub over the repo's own SSH remote, for the phones to update
-  themselves from: branch `app-release` of the public repo, one commit replaced each time (never commit to it by hand; GitHub Releases would need an API login). Raise `versionCode` and `versionName` first; always the same key.
+  `./run.sh apk` builds the one to install by hand; `./run.sh release "what is new"` also makes it a GitHub release (`gh`, logged in; tag `app-v<version>`, with the APK and `latest.json`), for the phones to update
+  themselves from `releases/latest/download`. So the repo's latest release must always be an app's: one for anything else needs `--latest=false`. Commits are pushed first. Apps up to 0.14 look at the
+  branch `app-release` (one commit, replaced each time), which `run.sh` still fills until every phone is past that. Raise `versionCode` and `versionName` first; always the same key.
 - Play Protect blocks an APK opened from a chat, browser or file manager that asks for SMS or notification access. So the first install is by adb, which Prefs > Automation > Automate Phone > Install over Wi-Fi does for anyone (`../budgy/adb.py`); after that Budgy updates itself.
   Never commit the key, its password, or a bot token.
 - Debug builds are `com.lnjstudios.budgy.debug`, signed with the debug key, so they sit beside the real

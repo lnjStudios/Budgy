@@ -14,8 +14,12 @@ do=${2:-run}
 
 if [ "$which" = apk ] || [ "$which" = release ]; then
     if [ "$which" = release ]; then
+        repo=lnjStudios/Budgy
+        [ "$(gh api "repos/$repo" --jq .permissions.push 2>/dev/null)" = true ] || { echo "GitHub did not let you in. Log in with: gh auth login -h github.com -p ssh -w (as an account that can write to $repo)"; exit 1; }
+        git fetch -q origin main
+        git merge-base --is-ancestor HEAD origin/main || { echo "Push your commits first (git push): the release points at them."; exit 1; }
         code=$(sed -n 's/.*getOrElse("\([0-9]*\)").toInt().*/\1/p' app/build.gradle.kts)
-        out=$(curl -fsSL "https://raw.githubusercontent.com/lnjStudios/Budgy/app-release/latest.json" 2>/dev/null | sed -n 's/.*"code": *\([0-9]*\).*/\1/p')
+        out=$(curl -fsSL "https://github.com/$repo/releases/latest/download/latest.json" 2>/dev/null | sed -n 's/.*"code": *\([0-9]*\).*/\1/p')
         [ "$code" -gt "${out:-0}" ] || { echo "Version $out is already out: raise versionCode and versionName in app/build.gradle.kts first."; exit 1; }
     fi
     for k in BUDGY_KEYSTORE BUDGY_KEY_PASSWORD; do
@@ -27,13 +31,15 @@ if [ "$which" = apk ] || [ "$which" = release ]; then
     cp app/build/outputs/apk/release/app-release.apk "$to"
     echo "Signed: $to"
     [ "$which" = release ] || exit 0
-    # A branch of its own holding one commit, replaced each time: old versions do not pile up in the repo.
     name=$(basename "$to"); version=${name#Budgy-}; version=${version%.apk}
-    apk=$(git hash-object -w "$to")
-    json=$(python3 -c 'import json, sys; print(json.dumps(dict(code=int(sys.argv[1]), name=sys.argv[2], file=sys.argv[3], sha256=sys.argv[4], news=sys.argv[5])))' \
-        "$code" "$version" "$name" "$(sha256sum "$to" | cut -d' ' -f1)" "${2:-}" | git hash-object -w --stdin)
-    tree=$(printf '100644 blob %s\t%s\n' "$apk" "$name" "$json" latest.json | git mktree)
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+    python3 -c 'import json, sys; print(json.dumps(dict(code=int(sys.argv[1]), name=sys.argv[2], file=sys.argv[3], sha256=sys.argv[4], news=sys.argv[5])))' \
+        "$code" "$version" "$name" "$(sha256sum "$to" | cut -d' ' -f1)" "${2:-}" > "$tmp/latest.json"
+    # Apps up to 0.14 look only at this branch (one commit, replaced each time). Drop it once every phone is past that.
+    tree=$(printf '100644 blob %s\t%s\n' "$(git hash-object -w "$to")" "$name" "$(git hash-object -w "$tmp/latest.json")" latest.json | git mktree)
     git push --force origin "$(git commit-tree "$tree" -m "Budgy for Android $version"):refs/heads/app-release"
+    # The phones read the repo's latest release: one for anything else must be made with --latest=false.
+    gh release create "app-v$version" "$to" "$tmp/latest.json" -R "$repo" --target "$(git rev-parse HEAD)" --title "Budgy for Android $version" --notes "${2:-}" --latest
     echo "Out: phones pick up $name within a few hours."
     exit
 fi
