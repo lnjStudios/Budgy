@@ -29,7 +29,7 @@ class Cover(private val screen: Screen, what: String) {
     }
 
     fun done(what: String, more: String) = after(900) { bird.done(); title.text = what; about.text = more; leave(1_900) }
-    fun wrong(why: String) = after(500) { bird.rest(); title.text = "Not synced"; about.text = why; page.setOnClickListener { leave(0) }; leave(6_000) }
+    fun wrong(why: String) = after(500) { bird.rest(); title.text = "Sync failed"; about.text = why; page.setOnClickListener { leave(0) }; leave(6_000) }
 
     /** Long enough on screen to be seen at all. */
     private fun after(least: Long, then: () -> Unit) { page.postDelayed(then, maxOf(0, since + least - SystemClock.uptimeMillis())) }
@@ -45,7 +45,7 @@ class Cover(private val screen: Screen, what: String) {
 
 /** Fetches the form, the reminders and the figures, with the page over it. On the main thread; `after` too. */
 fun Screen.sync(after: () -> Unit = {}) {
-    val cover = if (Cover.up) null else Cover(this, "Getting your latest form…")
+    val cover = if (Cover.up) null else Cover(this, "Syncing…")
     if (cover != null) Cover.up = true
     val app = applicationContext
     thread {

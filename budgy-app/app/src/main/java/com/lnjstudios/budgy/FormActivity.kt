@@ -90,7 +90,7 @@ open class FormActivity : Screen() {
 
     private fun hold() {
         when {
-            Build.VERSION.SDK_INT < 29 -> Toast.makeText(this, "Voice notes need Android 10 or later", Toast.LENGTH_LONG).show()
+            Build.VERSION.SDK_INT < 29 -> Toast.makeText(this, "Voice notes need Android 10 or newer", Toast.LENGTH_LONG).show()
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED -> requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
             !mic.start() -> Toast.makeText(this, Mic.BUSY, Toast.LENGTH_LONG).show()
             else -> { web?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
@@ -98,12 +98,12 @@ open class FormActivity : Screen() {
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) = Toast.makeText(this,
-        if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) "Now hold the button and speak" else "Budgy may not use the microphone. It can be allowed in App info > Permissions.", Toast.LENGTH_LONG).show()
+        if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) "Hold the button to record" else "Microphone not allowed. Allow it in App info > Permissions.", Toast.LENGTH_LONG).show()
 
     private fun letGo(about: String) {
         if (!mic.on) return
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val seconds = mic.stop() ?: return Toast.makeText(this, "Hold it while you speak", Toast.LENGTH_SHORT).show()
+        val seconds = mic.stop() ?: return Toast.makeText(this, "Hold to record", Toast.LENGTH_SHORT).show()
         heard(mic.file, seconds, alert(), about) { saved -> if (saved) { answered(); done() } }
     }
 

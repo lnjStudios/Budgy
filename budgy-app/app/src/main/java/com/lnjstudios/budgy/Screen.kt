@@ -66,8 +66,8 @@ abstract class Screen : Activity() {
     /** A screen's name, and the way out of it. */
     protected fun head(name: String) = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL; clipChildren = false
+        addView(icon(R.drawable.ic_back, "Back") { finish() }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(16) })
         addView(text(name, 28f, weight = 600), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        addView(icon(R.drawable.ic_close, "Back") { finish() })
     }
 
     /** The camera's picture is 4:3, upright here: no stretching. */
@@ -118,6 +118,17 @@ abstract class Screen : Activity() {
         if (end.isNotEmpty()) addView(text(end, 15f, endColor, 600).apply { setPadding(dp(12), 0, 0, 0) })
         side?.let(::addView)
         if (tap != null) press(20, tap)
+    }
+
+    /** A row's icon, saying what a tap does: open, download. */
+    fun sign(image: Int, says: String? = null, color: Int = R.color.dim) = ImageView(this).apply {
+        setImageResource(image); imageTintList = ColorStateList.valueOf(getColor(color)); contentDescription = says
+        layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginStart = dp(12) }
+    }
+
+    /** Allowed (green tick) or not (red cross). */
+    fun badge(good: Boolean) = sign(if (good) R.drawable.ic_check else R.drawable.ic_close, if (good) "Allowed" else "Not allowed", R.color.background).apply {
+        background = round(if (good) R.color.accent else R.color.spend, 13); setPadding(dp(5), dp(5), dp(5), dp(5)); layoutParams.width = dp(26); layoutParams.height = dp(26)
     }
 
     fun column(vararg views: View?) = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false; views.filterNotNull().forEach(::addView) }

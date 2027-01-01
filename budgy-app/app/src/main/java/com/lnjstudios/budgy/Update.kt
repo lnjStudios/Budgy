@@ -5,6 +5,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.text.format.DateUtils
 import org.json.JSONException
@@ -26,12 +28,12 @@ class Update(val code: Int, val name: String, private val file: String, private 
             connect(file).run { try { inputStream.use { i -> apk.outputStream().use { o ->
                 val b = ByteArray(65_536); var n = 0L; var told = 0
                 while (true) { val k = i.read(b); if (k < 0) break; o.write(b, 0, k); n += k; val now = if (contentLength > 0) (n * 99 / contentLength).toInt() else 0; if (now != told) { told = now; got(now / 100f) } }
-            } } } catch (e: IOException) { throw IOException("The update did not come through. Try again.") } finally { disconnect() } }
-            if (hash(apk) != sha256) { apk.delete(); throw IOException("The update came through damaged. Try again.") }
+            } } } catch (e: IOException) { throw IOException("Download failed. Check your internet connection.") } finally { disconnect() } }
+            if (hash(apk) != sha256) { apk.delete(); throw IOException("The download was damaged. Try again.") }
         }
         val about = context.packageManager.getPackageArchiveInfo(apk.path, 0)
         @Suppress("DEPRECATION")
-        if (about?.packageName != context.packageName || about.versionCode <= BuildConfig.VERSION_CODE) { apk.delete(); throw IOException("That is not a newer Budgy.") }
+        if (about?.packageName != context.packageName || about.versionCode <= BuildConfig.VERSION_CODE) { apk.delete(); throw IOException("You already have this version.") }
         got(1f)
         val installer = context.packageManager.packageInstaller
         installer.mySessions.forEach { try { installer.abandonSession(it.sessionId) } catch (e: SecurityException) { /* already done */ } }
@@ -52,7 +54,16 @@ class Update(val code: Int, val name: String, private val file: String, private 
         val on get() = BuildConfig.UPDATES.isNotEmpty()
         private fun prefs(context: Context) = context.getSharedPreferences("update", Context.MODE_PRIVATE)
         fun lookedAt(context: Context) = prefs(context).getLong("at", 0)
-        /** Why the last try did not go through. */
+        /** Why the last check got no answer, or null when it did: only then may anything say that this is the latest. */
+        fun problem(context: Context): String? = prefs(context).getString("problem", null)
+        /** Settings' line: never that it is the latest, as that was only known when it last checked. */
+        fun line(new: String?, problem: String?, checked: String?) = when {
+            new != null -> "Version $new is available"
+            problem != null -> "Couldn't check for updates"
+            checked != null -> "Last checked $checked"
+            else -> "Check for updates"
+        }
+        /** Why the last install did not go through. */
         fun wrong(context: Context): String? = prefs(context).getString("wrong", null)
         fun failed(context: Context, why: String) { prefs(context).edit().putString("wrong", why).apply(); told?.invoke() }
         /** The update page, while it is in sight: told when one failed. */
@@ -66,13 +77,17 @@ class Update(val code: Int, val name: String, private val file: String, private 
         } catch (e: JSONException) { null }
 
         /** Asks GitHub. Not on the main thread. */
-        fun look(context: Context): Update? {
-            val c = connect("latest.json")
-            val said = try { c.inputStream.bufferedReader().use { it.readText() } } catch (e: IOException) { throw IOException("GitHub did not answer. Try again later.") } finally { c.disconnect() }
-            read(said) ?: throw IOException("GitHub sent something that is not a version of Budgy.")
-            prefs(context).edit().putString("latest", said).putLong("at", System.currentTimeMillis()).apply()
-            return ready(context)
-        }
+        fun look(context: Context): Update? = try {
+            val network = context.getSystemService(ConnectivityManager::class.java)
+            val online = network.getNetworkCapabilities(network.activeNetwork)
+            if (online == null) throw IOException("No internet connection")
+            val c = connect("latest.json", 10_000)
+            val said = try { c.inputStream.bufferedReader().use { it.readText() } }
+                catch (e: IOException) { throw IOException(if (online.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) "Couldn't reach GitHub. Try again later." else "No internet connection") } finally { c.disconnect() }
+            read(said) ?: throw IOException("Unexpected answer from GitHub. Try again later.")
+            prefs(context).edit().putString("latest", said).putLong("at", System.currentTimeMillis()).remove("problem").apply()
+            ready(context)
+        } catch (e: IOException) { prefs(context).edit().putString("problem", e.message).apply(); throw e }
 
         /** From the hourly job: look a few times a day, and install when nobody is looking at Budgy. Each version is tried once this way. */
         fun byItself(context: Context) {
@@ -83,7 +98,7 @@ class Update(val code: Int, val name: String, private val file: String, private 
             } catch (e: IOException) { /* next time */ }
         }
 
-        private fun connect(file: String) = (URL("${BuildConfig.UPDATES}/$file").openConnection() as HttpURLConnection).apply { connectTimeout = 15_000; readTimeout = 30_000 }
+        private fun connect(file: String, patience: Int = 30_000) = (URL("${BuildConfig.UPDATES}/$file").openConnection() as HttpURLConnection).apply { connectTimeout = minOf(15_000, patience); readTimeout = patience }
 
         fun hash(file: File) = MessageDigest.getInstance("SHA-256").let { d ->
             file.inputStream().use { i -> val b = ByteArray(65_536); while (true) { val n = i.read(b); if (n < 0) break; d.update(b, 0, n) } }
@@ -99,9 +114,9 @@ class UpdateReceiver : BroadcastReceiver() {
         when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_SUCCESS -> Unit
             PackageInstaller.STATUS_PENDING_USER_ACTION -> if (Screen.shown > 0) intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            PackageInstaller.STATUS_FAILURE_ABORTED -> Update.failed(context, "Not installed.")
-            PackageInstaller.STATUS_FAILURE_BLOCKED -> Update.failed(context, "Android blocked it: Play Protect, most likely. Install this one with adb.")
-            else -> Update.failed(context, "Android did not install it: ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: status}")
+            PackageInstaller.STATUS_FAILURE_ABORTED -> Update.failed(context, "Installation cancelled")
+            PackageInstaller.STATUS_FAILURE_BLOCKED -> Update.failed(context, "Blocked by Play Protect. Install this version from Budgy on the server.")
+            else -> Update.failed(context, "Installation failed: ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: status}")
         }
     }
 }

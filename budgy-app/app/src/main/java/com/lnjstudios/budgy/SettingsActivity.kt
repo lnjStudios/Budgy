@@ -15,7 +15,7 @@ import kotlin.concurrent.thread
 
 class SettingsActivity : Screen() {
     private lateinit var list: LinearLayout
-    private var open = false      // the setup list, once all of it is on
+    private var open = false      // the permissions, folded at first
     private val steps by lazy { Steps(this, ::draw) }
 
     override fun onCreate(state: Bundle?) { super.onCreate(state); list = page() }
@@ -28,49 +28,52 @@ class SettingsActivity : Screen() {
         list.addView(head("Settings"))
 
         val form = FormPage(this)
-        val (on, off) = steps.all().partition { it.done }
-        val restricted = { row("“Restricted setting”?", "In App info, open the ⋮ menu and allow restricted settings, then try again", "App info", R.color.dim, tap = steps::appInfo) }
+        if (!form.ready) list.addView(card(row("Not connected", "Scan the QR code from Budgy on the server", "Connect", tap = steps::askLink), top = 24))
+        val permissions = steps.permissions()
+        val off = permissions.filterNot { it.done }
         if (off.isNotEmpty()) {
-            list.addView(text("Still off", 15f, R.color.spend_text, 600).apply { setPadding(dp(4), dp(24), 0, dp(4)) })
-            list.addView(card(*off.map(::stepRow).toTypedArray(), restricted().takeIf { off.any { !it.popup && !it.extra } }, top = 8))
+            list.addView(text("Needs permission", 15f, R.color.spend_text, 600).apply { setPadding(dp(4), dp(24), 0, dp(4)) })
+            list.addView(card(*off.map { row(it.name, it.why, "Allow") { allow(it) } }.toTypedArray(),
+                row("“Restricted setting” message?", "In App info, tap ⋮ > Allow restricted settings, then try again", side = sign(R.drawable.ic_right), tap = steps::appInfo).takeIf { off.any { it.ask == null && !it.extra } }, top = 8))
         }
 
         list.addView(heading("Theme"))
-        list.addView(choice(listOf("system" to "Phone's", "light" to "Light", "dark" to "Dark"), settings.theme) { settings.theme = it; look(it); recreate() })
+        list.addView(choice(listOf("system" to "System", "light" to "Light", "dark" to "Dark"), settings.theme) { settings.theme = it; look(it); recreate() })
 
-        if (form.ready) list.addView(LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL; clipChildren = false
-            addView(column(heading("Server").apply { setPadding(dp(4), 0, 0, 0) }, text("Synced ${ago(maxOf(form.toldAt, Figures.last(this@SettingsActivity)?.at ?: 0))}", 14f, R.color.dim).apply { setPadding(dp(4), dp(2), 0, 0) }), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            addView(icon(R.drawable.ic_sync, "Sync now") { sync { if (!isDestroyed) draw() } })
-        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(26) })
+        if (form.ready) top("Server", "Last synced ${ago(maxOf(form.toldAt, Figures.last(this)?.at ?: 0))}", icon(R.drawable.ic_qr, "Connect again with a QR code or link", steps::askLink), icon(R.drawable.ic_sync, "Sync now") { sync { if (!isDestroyed) draw() } })
 
-        list.addView(heading("Reminders on this phone"))
+        top("Reminders", "", icon(R.drawable.ic_add, "Add reminder") { edit(null) })
         val own = settings.reminders.sortedBy { it.at }
-        if (own.isNotEmpty()) list.addView(card(*own.map { r -> row(r.text, "${clock(r.at)}, ${days(r.days)}", side = switch(r.on, r.text) { change { settings.reminders = settings.reminders.map { if (it.id == r.id) it.copy(on = !it.on) else it } } }) { edit(r) } }.toTypedArray(), top = 8))
-        list.addView(button("Add a reminder", main = false) { edit(null) })
-
-        list.addView(heading("Budgy's reminders"))
-        list.addView(card(row("Bills, paydays and the rest", if (settings.budgyOn) "Each day at ${clock(settings.budgyAt)}, when one is due" else "Not notified, still on home", side = switch(settings.budgyOn, "Budgy's reminders") { change { settings.budgyOn = !settings.budgyOn } }, tap = ::budgyTime), top = 8))
+        list.addView(card(*own.map { r -> row(r.text, "${clock(r.at)}, ${days(r.days)}", side = switch(r.on, r.text) { change { settings.reminders = settings.reminders.map { if (it.id == r.id) it.copy(on = !it.on) else it } } }) { edit(r) } }.toTypedArray(),
+            row("Bills and paydays", if (settings.budgyOn) "${clock(settings.budgyAt)}, on days something is due" else "Off", side = switch(settings.budgyOn, "Bills and paydays") { change { settings.budgyOn = !settings.budgyOn } }, tap = ::budgyTime), top = 8))
 
         list.addView(heading("Payments"))
         val apps = settings.paymentApps
         list.addView(card(
-            row("Payment apps", if (apps.isEmpty()) "None picked" else apps.mapNotNull(settings::name).sorted().joinToString(), "Change", tap = ::pickApps),
-            row("What Budgy noticed", "Each time a payment app was closed, and whether it asked", "Show", tap = ::noticed), top = 8))
+            row("Payment apps", if (apps.isEmpty()) "None selected" else apps.mapNotNull(settings::name).sorted().joinToString(), side = sign(R.drawable.ic_right), tap = ::pickApps),
+            row("Activity log", "When you used a payment app", side = sign(R.drawable.ic_right), tap = ::noticed), top = 8))
 
         list.addView(heading("Voice notes"))
-        list.addView(card(row("Fill in amounts from voice", if (!Ears.there(this)) "This phone has no speech reader of its own" else "In ${Ears.LANGUAGES.first { it.first == settings.speech }.second}, on the phone", "Change", tap = { speech(::draw) }), top = 8))
+        list.addView(card(row("Speech to text", if (!Ears.there(this)) "Not available on this phone" else Ears.LANGUAGES.first { it.first == settings.speech }.second, side = sign(R.drawable.ic_right), tap = { speech(::draw) }), top = 8))
 
         list.addView(heading("Permissions"))
-        val arrow = ImageView(this).apply { setImageResource(R.drawable.ic_down); setColorFilter(getColor(R.color.dim)); rotation = if (open) 180f else 0f }
-        list.addView(card(row(if (off.isEmpty()) "All set" else "${on.size} of ${on.size + off.size} on", if (open) "" else on.joinToString { it.name }, side = arrow) { open = !open; draw() }.apply { contentDescription = "Permissions, ${if (open) "open" else "folded"}" },
-            *(if (open) on.map(::stepRow) else emptyList()).toTypedArray(), top = 8))
+        list.addView(card(row(if (off.isEmpty()) "All allowed" else "${off.size} not allowed", "", side = sign(R.drawable.ic_down, if (open) "Hide" else "Show all").apply { rotation = if (open) 180f else 0f }) { open = !open; draw() },
+            *(if (open) permissions.map { row(it.name, if (it.done) "" else it.why, side = badge(it.done)) { allow(it) } } else emptyList()).toTypedArray(), top = 8))
 
+        list.addView(heading("App version"))
         val new = Update.ready(this)
-        list.addView(card(row("Budgy ${BuildConfig.VERSION_NAME}", if (new != null) "${new.name} is here" else if (Update.on) "Up to date" else "This build does not update itself", if (new != null) "Update" else "Check") { startActivity(Intent(this, UpdateActivity::class.java)) }, top = 28))
+        list.addView(card(row("Budgy ${BuildConfig.VERSION_NAME}", if (Update.on) Update.line(new?.name, Update.problem(this), Update.lookedAt(this).takeIf { it > 0 }?.let { ago(it) }) else "Updates are off in this build",
+            side = if (new != null) sign(R.drawable.ic_download, "Update", R.color.accent_text) else sign(R.drawable.ic_right)) { startActivity(Intent(this, UpdateActivity::class.java)) }, top = 8))
     }
 
-    private fun stepRow(it: Step) = row(it.name, if (it.done) "" else it.why, if (it.done) "On" else "Turn on", if (it.done) R.color.dim else R.color.accent_text) { if (it.say == null) it.open() else ask(it) }
+    /** A heading with what can be done there at its right. */
+    private fun top(name: String, about: String, vararg icons: ImageView) = list.addView(LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL; clipChildren = false
+        addView(column(heading(name).apply { setPadding(dp(4), 0, 0, 0) }, text(about, 14f, R.color.dim).apply { setPadding(dp(4), dp(2), 0, 0) }.takeIf { about.isNotEmpty() }), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        icons.forEach(::addView)
+    }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(26); bottomMargin = dp(4) })
+
+    private fun allow(step: Step) { if (step.say == null || step.done) step.open() else ask(step) }
 
     /** Tells Android too, so the first moment of the app opening is in the right colours. */
     private fun look(theme: String) {
@@ -86,12 +89,12 @@ class SettingsActivity : Screen() {
     private fun edit(old: Reminder?) {
         var at = old?.at ?: (10 * 60)
         val picked = (old?.days ?: Settings.WEEKDAYS).toMutableSet()
-        val sheet = Sheet(this, if (old == null) "New reminder" else "Reminder")
+        val sheet = Sheet(this, if (old == null) "Add reminder" else "Edit reminder")
         val words = box("Commute today?", old?.text.orEmpty(), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
         val save = button("Save") {
             val said = words.text.toString().trim()
-            if (said.isEmpty()) sheet.wrong("What should it say?")
-            else if (picked.isEmpty()) sheet.wrong("Pick at least one day.")
+            if (said.isEmpty()) sheet.wrong("Enter a name")
+            else if (picked.isEmpty()) sheet.wrong("Select at least one day")
             else {
                 val new = old?.copy(text = said, at = at, days = picked, on = true) ?: Reminder(text = said, at = at, days = picked)
                 change { settings.reminders = settings.reminders.filter { it.id != new.id } + new }
@@ -106,7 +109,7 @@ class SettingsActivity : Screen() {
 
     private fun budgyTime() {
         var at = settings.budgyAt
-        val sheet = Sheet(this, "Budgy's reminders", "Once a day, when one is due")
+        val sheet = Sheet(this, "Bills and paydays", "Time of the daily reminder, when something is due")
         sheet.fill(timeBox(at) { at = it }).foot(pair(button("Cancel", main = false) { sheet.dismiss() }, button("Save") { change { settings.budgyAt = at; settings.budgyOn = true }; sheet.dismiss() })).show()
     }
 
@@ -121,15 +124,15 @@ class SettingsActivity : Screen() {
     /** A step only the person can say is done. */
     private fun ask(step: Step) {
         val sheet = Sheet(this, step.name, step.why)
-        sheet.fill(button("Open App info") { sheet.dismiss(); step.open() }, button("I've allowed it", main = false) { sheet.dismiss(); step.say?.invoke() }).show()
+        sheet.fill(button("Open settings") { sheet.dismiss(); step.open() }, button("Done", main = false) { sheet.dismiss(); step.say?.invoke() }).show()
     }
 
     // ---------- payments ----------
 
     private fun pickApps() {
         val picked = settings.paymentApps.toMutableSet()
-        val sheet = Sheet(this, "Apps you pay with")
-        val list = column(text("Finding your apps…", 16f, R.color.dim).apply { setPadding(dp(4), dp(12), 0, dp(12)) })
+        val sheet = Sheet(this, "Payment apps")
+        val list = column(text("Loading…", 16f, R.color.dim).apply { setPadding(dp(4), dp(12), 0, dp(12)) })
         sheet.fill(list).foot(pair(button("Cancel", main = false) { sheet.dismiss() }, button("Save") { settings.paymentApps = picked; draw(); sheet.dismiss() })).show()
         thread {
             val all = settings.installed().sortedByDescending { it.first in picked }
@@ -141,9 +144,9 @@ class SettingsActivity : Screen() {
     }
 
     private fun noticed() {
-        val sheet = Sheet(this, "What Budgy noticed")
+        val sheet = Sheet(this, "Activity log")
         val lines = VisitLog.lines(this).map { (at, words) -> row(words, DateUtils.formatDateTime(this, at, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_ALL)).apply { setPadding(dp(4), dp(8), dp(4), dp(8)); minimumHeight = 0 } }
-        sheet.fill(*lines.toTypedArray().ifEmpty { arrayOf(row("Nothing yet", "It needs notification access and usage access.")) }).foot(button("Close", main = false) { sheet.dismiss() }).show()
+        sheet.fill(*lines.toTypedArray().ifEmpty { arrayOf(row("No activity yet", "Needs the payment notifications and usage access permissions")) }).foot(button("Close", main = false) { sheet.dismiss() }).show()
     }
 
     private companion object { val WEEK = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday") }

@@ -42,7 +42,7 @@ class Sender : JobService() {
                 return false
             } catch (e: IOException) {
                 android.util.Log.i("Budgy", "not sent: $e")
-                store.failed(entry.id, if (e is Busy) "Telegram is busy, trying again soon" else "Waiting for the internet")
+                store.failed(entry.id, if (e is Busy) "Telegram is busy. Retrying soon" else "No internet connection")
                 return true
             }
         }
@@ -50,7 +50,7 @@ class Sender : JobService() {
     }
 
     private fun deliver(entry: Entry) {
-        val token = FormPage(this).token ?: throw Refused("The form has no bot token. Update it from Budgy.")
+        val token = FormPage(this).token ?: throw Refused("No bot token. Sync again from the server.")
         val c = URL("${BuildConfig.TELEGRAM}/bot$token/${if (entry.file == null) "sendMessage" else if (entry.mime == "audio/ogg") "sendVoice" else "sendDocument"}").openConnection() as HttpURLConnection
         try {
             c.connectTimeout = 15_000; c.readTimeout = if (entry.file == null) 15_000 else 60_000
@@ -61,16 +61,16 @@ class Sender : JobService() {
             } else upload(c, entry, File(Notes.folder(this), entry.file))
             when (val code = c.responseCode) {
                 200 -> Unit
-                401, 404 -> throw Refused("Telegram refused the bot token")
+                401, 404 -> throw Refused("Telegram rejected the bot token")
                 429, in 500..599 -> throw Busy()
-                else -> throw Refused("Telegram refused it ($code)")
+                else -> throw Refused("Telegram rejected it ($code)")
             }
         } finally { c.disconnect() }
     }
 
     /** A bill goes as a file, not a photo: Telegram shrinks photos until small print is gone. */
     private fun upload(c: HttpURLConnection, entry: Entry, file: File) {
-        if (!file.exists()) throw Refused("Its file is gone from this phone")
+        if (!file.exists()) throw Refused("File not found")
         val line = "budgy" + entry.id.replace("-", "")
         val head = listOf("chat_id" to entry.chat, "caption" to entry.body).joinToString("") { (k, v) -> "--$line\r\nContent-Disposition: form-data; name=\"$k\"\r\n\r\n$v\r\n" } +
             "--$line\r\nContent-Disposition: form-data; name=\"${if (entry.mime == "audio/ogg") "voice" else "document"}\"; filename=\"${if (entry.mime == "audio/ogg") "voice" else "bill"}.${file.extension}\"\r\nContent-Type: ${entry.mime}\r\n\r\n"

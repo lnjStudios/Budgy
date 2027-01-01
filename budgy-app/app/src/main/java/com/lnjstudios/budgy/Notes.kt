@@ -20,13 +20,13 @@ object Notes {
     /** Moves `made` in and saves the entry; throws an IOException worded for the user. `more`: other lines the form was filled with.
      *  `heard`: the amount is only what the phone made of a recording. */
     fun save(context: Context, made: File, what: String, mime: String, amount: String?, words: String, alert: String, more: String = "", heard: Boolean = false) {
-        val (name, chat) = FormPage(context).whose() ?: throw IOException("Connect this phone to Budgy in Settings first.")
-        if (made.length() > MOST) throw IOException("That file is over 20 MB, more than Budgy takes.")
+        val (name, chat) = FormPage(context).whose() ?: throw IOException("Connect to Budgy in Settings first.")
+        if (made.length() > MOST) throw IOException("This file is too large. The limit is 20 MB.")
         val kept = File(folder(context), "${UUID.randomUUID()}.${made.extension}")
         if (!made.renameTo(kept)) made.copyTo(kept)
         val detail = listOfNotNull(amount?.let { "₹$it" }, words.ifEmpty { null }, if (what == VOICE) "Voice note" else "Bill").joinToString(" · ")
         try { Store.of(context).add(caption(name, what, amount, words, alert, more, heard), detail, chat, kept.name, mime) }
-        catch (e: android.database.SQLException) { kept.delete(); throw IOException("The phone could not save it. Try again.") }
+        catch (e: android.database.SQLException) { kept.delete(); throw IOException("Couldn't save. Try again.") }
         Sender.start(context)
     }
 

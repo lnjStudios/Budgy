@@ -59,12 +59,12 @@ object Ears {
     /** Has Android fetch a language. `said`: how it goes, then null once it is here. */
     fun fetch(context: Context, language: String, said: (String?) -> Unit) {
         val r = recognizer(context)
-        if (Build.VERSION.SDK_INT < 34) { r.triggerModelDownload(ask(language)); said("Android is fetching it"); return }
+        if (Build.VERSION.SDK_INT < 34) { r.triggerModelDownload(ask(language)); said("Downloading…"); return }
         r.triggerModelDownload(ask(language), context.mainExecutor, object : ModelDownloadListener {
-            override fun onProgress(percent: Int) = said("Fetching, $percent%")
+            override fun onProgress(percent: Int) = said("Downloading, $percent%")
             override fun onSuccess() = said(null)
-            override fun onScheduled() = said("Android will fetch it when it can")
-            override fun onError(error: Int) = said("Not fetched. Tap to try again")
+            override fun onScheduled() = said("Waiting to download")
+            override fun onError(error: Int) = said("Download failed. Tap to try again")
         })
     }
 

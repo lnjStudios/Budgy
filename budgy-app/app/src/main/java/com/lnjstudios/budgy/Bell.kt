@@ -53,6 +53,6 @@ object Bell {
         Reminders.ring(app)
         if (wrong != null && wrong !is FormPage.Mostly) return
         if (pressed && screen == null) Notices.synced(app)
-        else if (!pressed && form.mark != had) Screen.front?.runOnUiThread { Toast.makeText(app, "Budgy sent a new form", Toast.LENGTH_SHORT).show() }
+        else if (!pressed && form.mark != had) Screen.front?.runOnUiThread { Toast.makeText(app, "Form updated", Toast.LENGTH_SHORT).show() }
     }
 }

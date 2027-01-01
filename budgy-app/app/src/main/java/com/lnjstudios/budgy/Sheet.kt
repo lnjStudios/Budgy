@@ -86,7 +86,7 @@ fun Screen.chips(names: List<Pair<String, String>>, across: Int, on: (Int) -> Bo
 /** On or off. */
 fun Screen.switch(on: Boolean, name: String, tap: () -> Unit) = FrameLayout(this).apply {
     background = if (on) round(R.color.accent, 16) else sunk(16); contentDescription = "$name, ${if (on) "on" else "off"}"
-    addView(View(context).apply { background = if (on) round(R.color.on_accent, 12) else raised(12, 2f) }, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER_VERTICAL or if (on) Gravity.END else Gravity.START).apply { setMargins(dp(5), 0, dp(5), 0) })
+    addView(View(context).apply { background = round(if (on) R.color.on_accent else R.color.dim, 12) }, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER_VERTICAL or if (on) Gravity.END else Gravity.START).apply { setMargins(dp(5), 0, dp(5), 0) })
     layoutParams = LinearLayout.LayoutParams(dp(54), dp(32)).apply { marginStart = dp(12) }
     press(16, tap)
 }

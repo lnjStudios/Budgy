@@ -23,12 +23,12 @@ class VoiceActivity : Screen() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         foot = column().apply { setPadding(dp(20), 0, dp(20), dp(16)) }
-        page(foot).apply { addView(head("Say it")); body = column(); addView(body) }
+        page(foot).apply { addView(head("Voice note")); body = column(); addView(body) }
         when {
-            Build.VERSION.SDK_INT < 29 -> say("Voice notes need Android 10 or later.")
-            FormPage(this).whose() == null -> say("Connect this phone to Budgy in Settings first.")
+            Build.VERSION.SDK_INT < 29 -> say("Voice notes need Android 10 or newer.")
+            FormPage(this).whose() == null -> say("Connect to Budgy in Settings first.")
             allowed() -> record()
-            else -> { say("Budgy needs the microphone for this."); requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1) }
+            else -> { say("Allow the microphone to record a voice note."); requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1) }
         }
     }
 
@@ -36,7 +36,7 @@ class VoiceActivity : Screen() {
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
         if (allowed()) record()
-        else { say("Without the microphone Budgy cannot hear you. It can be allowed in App info > Permissions."); foot.addView(button("Open App info", main = false) { Steps(this) {}.appInfo() }) }
+        else { say("Microphone not allowed. Allow it in App info > Permissions."); foot.addView(button("Open settings", main = false) { Steps(this) {}.appInfo() }) }
     }
 
     /** Leaving stops the recording, and keeps it. */
@@ -51,9 +51,9 @@ class VoiceActivity : Screen() {
         val time = text("0:00", 56f, weight = 600).apply { gravity = Gravity.CENTER }
         val loud = column()
         body.removeAllViews(); foot.removeAllViews()
-        body.addView(card(text("Listening", 16f, R.color.accent_text, 600).apply { gravity = Gravity.CENTER }, time, loud, top = 28).apply { setPadding(dp(24), dp(28), dp(24), dp(28)) })
-        alert.lines().getOrNull(1)?.let { body.addView(text("About: ${it.take(90)}", 15f, R.color.dim).apply { setPadding(dp(4), dp(16), dp(4), 0) }) }
-        body.addView(text("Like “lunch 150 from SBI, chai 20 in cash”. Any language.", 16f, R.color.dim).apply { gravity = Gravity.CENTER; setPadding(dp(8), dp(24), dp(8), 0) })
+        body.addView(card(text("Recording", 16f, R.color.accent_text, 600).apply { gravity = Gravity.CENTER }, time, loud, top = 28).apply { setPadding(dp(24), dp(28), dp(24), dp(28)) })
+        alert.lines().getOrNull(1)?.let { body.addView(text("For: ${it.take(90)}", 15f, R.color.dim).apply { setPadding(dp(4), dp(16), dp(4), 0) }) }
+        body.addView(text("Example: “lunch 150 from SBI, chai 20 in cash”", 16f, R.color.dim).apply { gravity = Gravity.CENTER; setPadding(dp(8), dp(24), dp(8), 0) })
         foot.addView(button("Stop") { stop() })
         tick(time, loud)
     }
@@ -69,8 +69,8 @@ class VoiceActivity : Screen() {
         if (!mic.on) return
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val seconds = mic.stop()
-        if (seconds == null) { say("That was too short."); again() }
-        else heard(mic.file, seconds, alert) { if (it) saved(notice) else if (!isDestroyed) { say("Nothing was kept."); again() } }
+        if (seconds == null) { say("Recording too short"); again() }
+        else heard(mic.file, seconds, alert) { if (it) saved(notice) else if (!isDestroyed) { say("Recording discarded"); again() } }
     }
 
     private fun again() = foot.addView(button("Record again") { record() })
@@ -84,8 +84,8 @@ class VoiceActivity : Screen() {
 /** The languages this phone's own speech model can take, to pick one and fetch it. */
 fun Screen.speech(changed: () -> Unit) {
     val settings = Settings(this)
-    val sheet = Sheet(this, "Fill in amounts from voice", "Android's own speech reader does it on the phone. The server still listens to the note itself.")
-    val list = column(text("Asking Android…", 16f, R.color.dim).apply { setPadding(dp(4), dp(12), 0, dp(12)) })
+    val sheet = Sheet(this, "Speech to text", "Fills in the amount from your voice note. Works offline on this phone.")
+    val list = column(text("Loading…", 16f, R.color.dim).apply { setPadding(dp(4), dp(12), 0, dp(12)) })
     sheet.fill(list).foot(button("Close", main = false) { sheet.dismiss() })
     sheet.setOnDismissListener { changed() }
     fun draw() {
@@ -93,11 +93,11 @@ fun Screen.speech(changed: () -> Unit) {
         if (isDestroyed || !sheet.isShowing) return@languages
         list.removeAllViews()
         val all = Ears.LANGUAGES.filter { it.first in on || it.first in can }
-        if (all.isEmpty()) list.addView(text("This phone has none for English, Hindi or Bengali. Type the amount after recording, or leave it to the server.", 16f, R.color.dim))
+        if (all.isEmpty()) list.addView(text("Not available on this phone. The server reads your voice notes instead.", 16f, R.color.dim))
         all.forEach { (key, name) ->
             val here = key in on
             var line: LinearLayout? = null
-            line = row(name, if (here) "On this phone" else "Not on this phone yet", if (here && settings.speech == key) "In use" else if (here) "Use" else "Get", if (here && settings.speech == key) R.color.dim else R.color.accent_text) {
+            line = row(name, if (here) "Downloaded" else "Not downloaded", side = if (!here) sign(R.drawable.ic_download, "Download", R.color.accent_text) else if (settings.speech == key) sign(R.drawable.ic_check, "Selected", R.color.accent_text) else null) {
                 settings.speech = key
                 if (here) draw() else Ears.fetch(this, key) { said -> if (said == null) draw() else ((line!!.getChildAt(0) as LinearLayout).getChildAt(1) as TextView).text = said }
             }.apply { setPadding(dp(4), dp(8), dp(4), dp(8)) }

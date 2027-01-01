@@ -46,10 +46,10 @@ class Figures(json: String, val at: Long) {
         } catch (e: org.json.JSONException) { null }
 
         fun keep(context: Context, json: String) {
-            val fresh = try { Figures(json, System.currentTimeMillis()) } catch (e: org.json.JSONException) { throw IOException("Budgy sent something else. Update Budgy on the server.") }
+            val fresh = try { Figures(json, System.currentTimeMillis()) } catch (e: org.json.JSONException) { throw IOException("Unexpected answer from the server. Update Budgy there.") }
             val aside = File(file(context).path + ".new")
             aside.writeText(json)
-            if (!aside.renameTo(file(context))) throw IOException("The figures could not be saved.")
+            if (!aside.renameTo(file(context))) throw IOException("Couldn't save the figures on this phone.")
             kept = fresh
         }
 

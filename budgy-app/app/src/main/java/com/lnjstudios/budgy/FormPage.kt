@@ -46,14 +46,14 @@ class FormPage(private val context: Context) {
 
     /** Fetches and keeps the form; throws an IOException worded for the user. Not on the main thread. */
     fun fetch(typed: String? = link) {
-        val given = clean(typed.orEmpty()) ?: throw IOException("That is not a Budgy phone link. It looks like http://100.x.x.x:8767/phone/…")
+        val given = clean(typed.orEmpty()) ?: throw IOException("Not a valid Budgy link. It looks like http://100.x.x.x:8767/phone/…")
         val there = away(typed.orEmpty())
         // Its Tailscale address first: encrypted, and never a stranger's machine on another Wi-Fi.
         val answer = if (there != null && tried(there)) try { ask(there) } catch (e: Unreachable) { down = there; ask(given) } else if (there != null) ask(given) else if (given == link) anywhere("") else ask(given)
-        val page = unpack(answer) ?: throw IOException("Budgy sent something that is not the form.")
+        val page = unpack(answer) ?: throw IOException("Unexpected answer from the server. Update Budgy there.")
         val fresh = File(file.path + ".new")
         fresh.writeText(page)
-        if (!fresh.renameTo(file)) throw IOException("The form could not be saved.")
+        if (!fresh.renameTo(file)) throw IOException("Couldn't save the form on this phone.")
         if (given != link || there != null) away = there
         prefs.edit().putString("link", given).putLong("at", System.currentTimeMillis()).apply()
     }
@@ -61,13 +61,13 @@ class FormPage(private val context: Context) {
     /** Today's figures, as Budgy's JSON. Asked over plain Wi-Fi, Budgy only says where to ask on Tailscale. */
     fun today(): String {
         val answer = anywhere("/today")
-        val said = try { org.json.JSONObject(answer) } catch (e: org.json.JSONException) { throw IOException("Budgy sent something else. Update Budgy on the server.") }
+        val said = try { org.json.JSONObject(answer) } catch (e: org.json.JSONException) { throw IOException("Unexpected answer from the server. Update Budgy there.") }
         // A Budgy from before it said so: after six hours.
         behind = if (said.has("form")) !said.isNull("form") && said.getString("form") != mark else System.currentTimeMillis() - fetchedAt > 6 * 3_600_000L
         val at = said.optString("tailscale")
         if (at.isEmpty()) return answer
         if (said.has("limit_paise")) prefs.edit().putLong("limit", if (said.isNull("limit_paise")) -1 else said.getLong("limit_paise")).putLong("limit_at", System.currentTimeMillis()).putString("due", said.optJSONArray("reminders")?.toString()).apply()
-        val there = clean("http://$at/phone/" + link!!.substringAfterLast('/')) ?: throw IOException("Budgy sent an address that is not on Tailscale.")
+        val there = clean("http://$at/phone/" + link!!.substringAfterLast('/')) ?: throw IOException("The server sent an address that isn't on Tailscale.")
         away = there
         return try { if (!tried(there)) throw Unreachable() else ask("$there/today") } catch (e: Unreachable) { throw Near() }
     }
@@ -80,7 +80,7 @@ class FormPage(private val context: Context) {
 
     private fun anywhere(path: String): String {
         away?.takeIf(::tried)?.let { try { return ask(it + path) } catch (e: Unreachable) { down = it /* Tailscale is off, or its address changed */ } }
-        return ask((link ?: throw IOException("Set up Budgy's link first.")) + path)
+        return ask((link ?: throw IOException("Not connected to the server yet.")) + path)
     }
 
     private fun ask(link: String): String {
@@ -88,8 +88,8 @@ class FormPage(private val context: Context) {
             val c = URL(link).openConnection() as HttpURLConnection
             try {
                 c.instanceFollowRedirects = false; c.connectTimeout = 6_000; c.readTimeout = 15_000
-                if (c.responseCode == 404) throw Said("Budgy does not know this link: update Budgy on the server, or copy the link again from Prefs.")
-                if (c.responseCode != 200) throw Said(c.errorStream?.bufferedReader()?.readText()?.take(200) ?: "Budgy answered ${c.responseCode}.")
+                if (c.responseCode == 404) throw Said("This link no longer works. Scan the QR code again, or update Budgy on the server.")
+                if (c.responseCode != 200) throw Said(c.errorStream?.bufferedReader()?.readText()?.take(200) ?: "The server answered with error ${c.responseCode}.")
                 c.inputStream.bufferedReader().readText()
             } finally { c.disconnect() }
         } catch (e: Said) { throw e } catch (e: IOException) {
@@ -106,13 +106,13 @@ class FormPage(private val context: Context) {
         }
     }
 
-    private class Unreachable : IOException("Budgy did not answer. Is it running on the server, and is Tailscale on?")
+    private class Unreachable : IOException("Couldn't reach the server. Check that Budgy is running there and Tailscale is on.")
 
     /** The form came, something else did not. */
     open class Mostly(said: String) : IOException(said)
 
     /** The server is on this Wi-Fi and gave what it gives there; the figures it sends only over Tailscale. */
-    class Near : Mostly("The form and reminders are up to date. The month's figures come only with Tailscale on.")
+    class Near : Mostly("Form and reminders are up to date. Turn on Tailscale to sync this month's figures.")
 
     private class Said(why: String) : IOException(why)
 

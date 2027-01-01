@@ -278,4 +278,11 @@ class LogicTest {
         assertSame(lost, one.run { lost }); assertFalse(one.justNow)
         assertTrue(one.run { FormPage.Near() } is FormPage.Mostly); assertTrue(one.justNow)
     }
+
+    @Test fun updatesNeverSayLatestInSettings() {
+        assertEquals("Version 0.13 is available", Update.line("0.13", "No internet connection", "2 h ago"))
+        assertEquals("Couldn't check for updates", Update.line(null, "No internet connection", "2 h ago"))
+        assertEquals("Last checked 2 h ago", Update.line(null, null, "2 h ago"))
+        assertEquals("Check for updates", Update.line(null, null, null))
+    }
 }

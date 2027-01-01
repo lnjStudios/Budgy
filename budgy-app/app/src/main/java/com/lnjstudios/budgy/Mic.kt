@@ -47,7 +47,7 @@ class Mic(private val context: Context) {
 
     companion object {
         const val LONGEST = 180L
-        const val BUSY = "The microphone is not free. Close the app that uses it and try again."
+        const val BUSY = "The microphone is in use by another app."
         fun clock(seconds: Long) = "%d:%02d".format(seconds / 60, seconds % 60)
     }
 }
@@ -59,15 +59,15 @@ fun Screen.heard(file: File, seconds: Long, alert: String, about: String = "", a
     val known = Notes.line(about, "Amount") ?: Alerts.amount(alert)
     val words = text("", 20f, weight = 500).apply { setPadding(dp(4), dp(10), dp(4), dp(2)) }
     val box = amountBox(known.orEmpty())
-    val sheet = Sheet(this, "I heard this", "${Mic.clock(seconds)} recorded. The server listens to it properly, so a wrong word here is fine.")
+    val sheet = Sheet(this, "Voice note", "${Mic.clock(seconds)} · The server will check the words again")
     val rest = (listOfNotNull(Notes.line(about, "Note")) + Notes.rest(about).lines().map { it.substringAfter(": ") }).filter { it.isNotBlank() }.joinToString(" · ")
-    sheet.fill(words, *listOfNotNull(rest.takeIf { it.isNotEmpty() }?.let { text("With it: $it", 15f, R.color.dim).apply { setPadding(dp(4), dp(8), dp(4), 0) } }).toTypedArray(),
-        text("How much", 14f, R.color.dim, 500).apply { setPadding(dp(4), dp(16), 0, 0) }, box)
+    sheet.fill(words, *listOfNotNull(rest.takeIf { it.isNotEmpty() }?.let { text("Details: $it", 15f, R.color.dim).apply { setPadding(dp(4), dp(8), dp(4), 0) } }).toTypedArray(),
+        text("Amount", 14f, R.color.dim, 500).apply { setPadding(dp(4), dp(16), 0, 0) }, box)
     var guess: String? = null
-    sheet.foot(pair(button("Throw away", main = false) { sheet.dismiss() }, button("Save") {
+    sheet.foot(pair(button("Discard", main = false) { sheet.dismiss() }, button("Save") {
         val typed = box.text.toString()
         val amount = Notes.amount(typed)
-        if (typed.isNotBlank() && amount == null) sheet.wrong("That is not an amount.")
+        if (typed.isNotBlank() && amount == null) sheet.wrong("Enter a valid amount")
         else try {
             Notes.save(this, file, Notes.VOICE, "audio/ogg", amount, Notes.line(about, "Note").orEmpty(), alert, Notes.rest(about), heard = amount != null && typed == guess)
             saved = true; sheet.dismiss()
@@ -82,20 +82,20 @@ fun Screen.heard(file: File, seconds: Long, alert: String, about: String = "", a
 /** Shows what the phone's own speech reader hears in a recording, if it has one for the language picked. */
 private fun Screen.listen(file: File, shown: android.widget.TextView, still: () -> Boolean, heard: (String) -> Unit) {
     val language = Settings(this).speech
-    val none = "The server will make it out."
+    val none = "The server will transcribe this."
     if (!Ears.there(this)) { shown.text = none; return }
-    shown.text = "Listening back…"
+    shown.text = "Transcribing…"
     Ears.languages(this) { on, can ->
         if (!still()) return@languages
         if (language !in on) {
-            shown.text = if (language in can) "Tap here to let this phone make it out too." else none
+            shown.text = if (language in can) "Tap to set up speech to text" else none
             if (language in can) shown.setOnClickListener { speech { if (still()) listen(file, shown, still, heard) } }
             return@languages
         }
         shown.setOnClickListener(null); shown.isClickable = false
         Ears.hear(this, file, language) { words ->
             if (!still()) return@hear
-            shown.text = if (words == null) "I could not make it out. The server will." else "“$words”"
+            shown.text = if (words == null) "Couldn't transcribe. The server will try." else "“$words”"
             words?.let(heard)
         }
     }

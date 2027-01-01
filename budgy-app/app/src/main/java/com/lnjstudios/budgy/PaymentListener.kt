@@ -34,7 +34,7 @@ class PaymentListener : NotificationListenerService() {
         // The phone may have stopped Budgy in the middle of a payment: go over the last minutes again.
         seenTo = maxOf(System.currentTimeMillis() - 10 * 60_000, VisitLog.doneTo(this))
         visits = Visits { Settings(this).paymentApps }
-        VisitLog.add(this, "Budgy started watching")
+        VisitLog.add(this, "Budgy started")
         thread = HandlerThread("payment-apps").also { it.start(); handler = Handler(it.looper) }
         registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) })
         handler?.post(look)
@@ -89,8 +89,8 @@ class PaymentListener : NotificationListenerService() {
 
     private fun over(v: Visits.Visit) {
         val said = when {
-            v.to - v.from < 3_000 -> "not asked: only a look"
-            Notices.askedSince(this, v.from) -> "not asked: its alert already did"
+            v.to - v.from < 3_000 -> "opened briefly, not asked"
+            Notices.askedSince(this, v.from) -> "already asked from its alert"
             else -> { Notices.appClosed(this, appName(v.app)); "asked" }
         }
         VisitLog.add(this, "${appName(v.app)}, ${(v.to - v.from) / 1000} s · $said", v.to)

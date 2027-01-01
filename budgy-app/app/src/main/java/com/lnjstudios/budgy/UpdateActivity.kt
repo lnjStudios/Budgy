@@ -20,7 +20,7 @@ class UpdateActivity : Screen() {
         foot = column().apply { setPadding(dp(20), 0, dp(20), dp(20)) }
         news = column()
         page(foot).apply { addView(head("Updates")); addView(bird, LinearLayout.LayoutParams(dp(168), dp(168)).apply { gravity = Gravity.CENTER; topMargin = dp(56) }); addView(title); addView(about); addView(news) }
-        if (Update.on && Update.ready(this) == null) look() else draw()
+        if (Update.on) look() else draw()
     }
 
     override fun onResume() { super.onResume(); Update.told = { runOnUiThread { if (!isDestroyed) { busy = false; draw() } } } }
@@ -28,17 +28,21 @@ class UpdateActivity : Screen() {
 
     private fun say(what: String, more: String) { title.text = what; about.text = more; news.removeAllViews(); foot.removeAllViews() }
 
-    private fun draw(wrong: String? = null) {
+    /** Only after a check, so it never calls an old answer the latest. */
+    private fun draw() {
         if (busy) return
         val new = Update.ready(this)
+        val problem = Update.problem(this)
+        val mine = "Installed version: ${BuildConfig.VERSION_NAME}"
         bird.rest()
         if (new == null) {
-            val checked = Update.lookedAt(this)
-            say(if (wrong != null) "Could not check" else if (!Update.on) "Budgy ${BuildConfig.VERSION_NAME}" else "You have the newest", wrong ?: if (!Update.on) "This build does not update itself" else "Budgy ${BuildConfig.VERSION_NAME} · checked ${if (checked == 0L) "never" else ago(checked)}")
-            if (Update.on) foot.addView(button("Check again", main = false) { look() })
+            if (!Update.on) say("Budgy ${BuildConfig.VERSION_NAME}", "Updates are off in this build")
+            else if (problem != null) { val checked = Update.lookedAt(this); say("Couldn't check for updates", "$problem\n\n$mine" + if (checked == 0L) "" else "\nLast checked ${ago(checked)}") }
+            else say("You're on the latest version", mine)
+            if (Update.on) foot.addView(button(if (problem != null) "Try again" else "Check again", main = false) { look() })
             return
         }
-        say("Budgy ${new.name} is here", wrong ?: Update.wrong(this) ?: "You have ${BuildConfig.VERSION_NAME}")
+        say("Version ${new.name} is available", (Update.wrong(this) ?: problem)?.let { "$it\n\n$mine" } ?: mine)
         if (new.news.isNotEmpty()) { news.addView(heading("What's new")); news.addView(card(text(new.news, 17f).apply { setPadding(dp(20), dp(18), dp(20), dp(18)) }, top = 8)) }
         foot.addView(button(if (Update.wrong(this) != null) "Try again" else "Update") { take(new) })
     }
@@ -46,27 +50,27 @@ class UpdateActivity : Screen() {
     private fun look() {
         if (busy) return
         busy = true
-        say("Looking…", "Asking Budgy's GitHub for a newer version")
+        say("Checking for updates…", "")
         bird.busy()
         val from = System.currentTimeMillis()
         thread {
             val wrong = try { Update.look(applicationContext); null } catch (e: IOException) { e.message }
             Thread.sleep(maxOf(0, from + 900 - System.currentTimeMillis()))     // not a flicker
-            runOnUiThread { if (!isDestroyed) { busy = false; draw(wrong); if (wrong == null && Update.ready(this) == null) bird.done() } }
+            runOnUiThread { if (!isDestroyed) { busy = false; draw(); if (wrong == null && Update.ready(this) == null) bird.done() } }
         }
     }
 
     private fun take(new: Update) {
         if (busy) return
         busy = true
-        say("Getting Budgy ${new.name}…", "")
+        say("Downloading…", "")
         bird.busy(0f)
         val app = applicationContext
         thread {
             try {
                 // Asked for afresh first: it may have been replaced since.
                 val newest = try { Update.look(app) } catch (e: IOException) { null } ?: new
-                newest.install(app) { part -> runOnUiThread { if (busy) { bird.busy(part); about.text = "${(part * 100).toInt()}%"; if (part >= 1f) { title.text = "Installing…"; about.text = "Budgy closes by itself. Open it again in a moment."; bird.busy() } } } }
+                newest.install(app) { part -> runOnUiThread { if (busy) { bird.busy(part); about.text = "${(part * 100).toInt()}%"; if (part >= 1f) { title.text = "Installing…"; about.text = "Budgy will close. Open it again in a moment."; bird.busy() } } } }
             } catch (e: IOException) { Update.failed(app, e.message!!) }
         }
     }

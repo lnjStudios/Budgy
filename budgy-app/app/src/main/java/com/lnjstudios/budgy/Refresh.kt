@@ -44,11 +44,11 @@ class Refresh : JobService() {
          *  What went wrong, or null; `Mostly` when the form came and the figures did not. Not on the main thread. */
         @Synchronized fun all(context: Context): IOException? {
             val form = FormPage(context)
-            if (!form.ready) return IOException("Set up Budgy's link first.")
+            if (!form.ready) return IOException("Not connected to the server yet.")
             return try {
                 form.patiently(12_000) { form.fetch() }
                 try { Figures.keep(context, form.patiently(4_000) { form.today() }); null }
-                catch (e: FormPage.Mostly) { e } catch (e: IOException) { FormPage.Mostly("The form is up to date. The figures follow when Budgy answers again.") }
+                catch (e: FormPage.Mostly) { e } catch (e: IOException) { FormPage.Mostly("The form is up to date. The figures will sync when the server is back.") }
             } catch (e: IOException) { e } finally { done?.invoke() }
         }
 

@@ -87,7 +87,7 @@ class Eye(private val screen: Screen, private val still: Boolean, private val tr
         try {
             c.createCaptureSession(listOf(shown, images.surface), object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(s: CameraCaptureSession) { session = s; run() }
-                override fun onConfigureFailed(s: CameraCaptureSession) = screen.runOnUiThread { trouble("The camera did not start.") }
+                override fun onConfigureFailed(s: CameraCaptureSession) = screen.runOnUiThread { trouble("Couldn't start the camera.") }
             }, on)
         } catch (e: CameraAccessException) { /* closed meanwhile */ } catch (e: IllegalStateException) { }
     }
@@ -118,5 +118,5 @@ class Eye(private val screen: Screen, private val still: Boolean, private val tr
         reader?.close(); reader = null
     }
 
-    private companion object { const val BUSY = "The camera is not free. Try again, or pick a picture." }
+    private companion object { const val BUSY = "The camera is in use by another app. Try again, or choose from gallery." }
 }

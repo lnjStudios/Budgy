@@ -53,7 +53,7 @@ class ScanActivity : Screen() {
         found = column().apply { gravity = Gravity.CENTER; background = round(R.color.well, 22); isClickable = true; visibility = View.GONE; addView(tick, LinearLayout.LayoutParams(dp(88), dp(88))); addView(title) }
         other = button("Choose from gallery", main = false) { if (found.visibility == View.VISIBLE) again() else pick() }
         page().apply {
-            addView(head("Scan Budgy's QR"))
+            addView(head("Scan QR code"))
             addView(FrameLayout(context).apply {
                 background = round(R.color.well, 22); clipToOutline = true
                 addView(eye.look, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -68,22 +68,22 @@ class ScanActivity : Screen() {
     override fun onResume() { super.onResume(); eye.start() }
     override fun onPause() { eye.stop(); super.onPause() }
 
-    override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) { if (eye.allowed()) eye.start() else said.text = "Without the camera you can still choose a picture of the QR." }
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) { if (eye.allowed()) eye.start() else said.text = "Camera not allowed. You can still choose a picture of the QR code." }
 
     /** One was read, by either way. Not on the main thread. */
     private fun read(words: String) {
         if (busy) return
-        if (FormPage.clean(words) == null) return runOnUiThread { said.text = "That QR is not Budgy's. It is in Prefs > Automation > Automate Phone > Sync to phone." }
+        if (FormPage.clean(words) == null) return runOnUiThread { said.text = "Not a Budgy QR code. Find it in Prefs > Automation > Automate Phone > Sync to phone." }
         busy = true
         runOnUiThread {
             // Felt, and the camera goes off: no need to keep pointing.
             buzz()
             eye.wanted = false; eye.stop()
-            cover(true, "Found your form", "Copying it to this phone…")
+            cover(true, "Connecting…", "")
             other.visibility = View.INVISIBLE
             steps.connect(words, aloud = false) { wrong ->
-                if (wrong == null) { cover(true, "Your form is ready", ""); said.postDelayed(::finish, 1_000) }
-                else { cover(false, "Not copied", wrong); other.text = "Scan again"; other.visibility = View.VISIBLE }
+                if (wrong == null) { cover(true, "Connected", ""); said.postDelayed(::finish, 1_000) }
+                else { cover(false, "Couldn't connect", wrong); other.text = "Try again"; other.visibility = View.VISIBLE }
             }
         }
     }
@@ -98,15 +98,15 @@ class ScanActivity : Screen() {
 
     // ---------- a picture ----------
 
-    private fun pick() { if (!pickPicture()) said.text = "This phone has no picture picker." }
+    private fun pick() { if (!pickPicture()) said.text = "No gallery app found." }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         val picture = data?.data?.takeIf { result == Activity.RESULT_OK } ?: return
-        said.text = "Looking for the QR…"
+        said.text = "Reading QR code…"
         thread {
             val words = try { inPicture(picture) } catch (e: IOException) { null } catch (e: SecurityException) { null }
-            if (words != null) read(words) else runOnUiThread { said.text = "No QR found in that picture. Try one where it is larger or sharper." }
+            if (words != null) read(words) else runOnUiThread { said.text = "No QR code found in this picture. Try a larger or sharper one." }
         }
     }
 
@@ -124,7 +124,7 @@ class ScanActivity : Screen() {
 
     companion object {
         private const val PICTURE = "picture"
-        private const val POINT = "Point at the QR on the server:\nPrefs > Automation > Automate Phone > Sync to phone"
+        private const val POINT = "Scan the QR code on the server:\nPrefs > Automation > Automate Phone > Sync to phone"
         fun intent(screen: Activity, picture: Boolean) = Intent(screen, ScanActivity::class.java).putExtra(PICTURE, picture)
 
         /** The words in the QR, dark on light or light on dark; null when there is none. */
