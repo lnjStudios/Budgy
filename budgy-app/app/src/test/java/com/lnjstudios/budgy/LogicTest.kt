@@ -3,6 +3,7 @@ package com.lnjstudios.budgy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
@@ -253,5 +254,28 @@ class LogicTest {
     @Test fun remindersWithoutTheFigures() {
         val due = Figures.dues(org.json.JSONArray("""[{"key":"id:3:2027-01-02","title":"Pay the maid","amount_paise":null,"day":"2027-01-02","from":"2026-12-30"}]"""))
         assertEquals("Pay the maid", due[0].title); assertNull(due[0].amount); assertEquals("2026-12-30", due[0].from)
+    }
+
+    @Test fun syncsAskedForTwiceAreOne() {
+        var now = 100_000L
+        val lost = java.io.IOException("lost")
+        val one = OneSync { now }
+        assertFalse(one.justNow)
+        // A second ring while the first is at it: one more go, one answer, and a failure after the form came is not a failure.
+        val inside = java.util.concurrent.CountDownLatch(1); val on = java.util.concurrent.CountDownLatch(1)
+        val goes = java.util.concurrent.atomic.AtomicInteger()
+        val said = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val first = Thread { said += "${one.run { if (goes.incrementAndGet() == 1) { inside.countDown(); on.await(); null } else lost }}" }.apply { start() }
+        inside.await()
+        val second = Thread { said += "${one.run { throw AssertionError("a second sync ran beside the first") }}" }.apply { start() }
+        while (second.state != Thread.State.WAITING) Thread.sleep(5)
+        on.countDown(); first.join(5_000); second.join(5_000)
+        assertEquals(2, goes.get()); assertEquals(listOf("null", "null"), said.toList())
+        assertTrue(one.justNow)
+        now += 5_000
+        assertFalse(one.justNow)
+        // Failing says so, and the next one starts afresh.
+        assertSame(lost, one.run { lost }); assertFalse(one.justNow)
+        assertTrue(one.run { FormPage.Near() } is FormPage.Mostly); assertTrue(one.justNow)
     }
 }

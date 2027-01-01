@@ -28,17 +28,28 @@ class Refresh : JobService() {
         /** The front page, while it is in sight: told after each. Not on the main thread. */
         @Volatile var done: (() -> Unit)? = null
 
-        /** Throws an IOException worded for the user. Not on the main thread. `all`: the form even if it has not changed. */
-        @Synchronized fun now(context: Context, all: Boolean = false) {
+        /** Throws an IOException worded for the user. Not on the main thread. */
+        @Synchronized fun now(context: Context) {
             val form = FormPage(context)
             if (!form.ready) return
             try {
-                if (all) form.fetch()
                 // With Tailscale off the figures stay as they were, but the form can still come.
                 val wrong = try { Figures.keep(context, form.today()); null } catch (e: IOException) { e }
-                if (!all && form.behind) form.fetch()
+                if (form.behind) form.fetch()
                 wrong?.let { throw it }
             } finally { done?.invoke() }
+        }
+
+        /** A sync someone asked for: the form even if it has not changed, and not put off by a network that drops for a moment.
+         *  What went wrong, or null; `Mostly` when the form came and the figures did not. Not on the main thread. */
+        @Synchronized fun all(context: Context): IOException? {
+            val form = FormPage(context)
+            if (!form.ready) return IOException("Set up Budgy's link first.")
+            return try {
+                form.patiently(12_000) { form.fetch() }
+                try { Figures.keep(context, form.patiently(4_000) { form.today() }); null }
+                catch (e: FormPage.Mostly) { e } catch (e: IOException) { FormPage.Mostly("The form is up to date. The figures follow when Budgy answers again.") }
+            } catch (e: IOException) { e } finally { done?.invoke() }
         }
 
         fun plan(context: Context) {

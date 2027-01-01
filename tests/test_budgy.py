@@ -7,15 +7,18 @@ import io
 import re
 import os
 import shutil
+import socket
+import struct
 import tempfile
 import threading
 import unittest
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from unittest import mock
 
 os.environ["BUDGY_DB"] = os.path.join(tempfile.mkdtemp(), "test.db")
 
-from budgy import ai, bonds, cas, connections, db, demo, documents, goals, groww, health, income, kite, ledger, phone, prompts, reminders, server, sources, tasker, telegram, usual, voice, wealth  # noqa: E402
+from budgy import adb, ai, bonds, cas, connections, db, demo, documents, goals, groww, health, income, kite, ledger, phone, prompts, reminders, server, sources, tasker, telegram, usual, voice, wealth  # noqa: E402
 import json  # noqa: E402
 
 
@@ -2762,11 +2765,17 @@ class VoiceTest(unittest.TestCase):
         phone.pulled(self.conn, key, seen="192.168.1.23")
         phone.pulled(self.conn, key, seen="8.8.8.8")          # never somewhere outside the home
         self.assertEqual(phone.phones(self.conn)[self.me]["seen"], "192.168.1.23")
+        # Asked for is not had: only a phone that got all of it counts.
+        self.assertFalse(phone.push(self.conn, self.me, fetch=lambda url, timeout: phone.pulled(db.connect(), key), wait=0)["ok"])
         called = []
+
+        def fetch_form():
+            conn = db.connect()
+            phone.received(conn, key, phone.pulled(conn, key, seen="192.168.1.23"))
 
         def phone_fetches(url, timeout):              # the phone answers, and its macro fetches the form
             called.append(url)
-            phone.pulled(db.connect(), key, seen="192.168.1.23")
+            fetch_form()
         r = phone.push(self.conn, self.me, fetch=phone_fetches, wait=2)
         self.assertEqual((r["ok"], r["by"], called), (True, "app", ["http://192.168.1.23:8768/budgy-update"]))   # no link in it
         # Budgy's app first; a phone without it has MacroDroid.
@@ -2793,7 +2802,7 @@ class VoiceTest(unittest.TestCase):
         self.assertEqual(called[:2], ["http://192.168.1.40:8768/budgy-update", "http://192.168.1.40:8090/budgy-update"])
         phone.set_address(self.conn, self.me, {"address": ""})
         import threading
-        later = threading.Timer(0.2, lambda: phone.pulled(db.connect(), key, seen="192.168.1.23"))   # scanned meanwhile
+        later = threading.Timer(0.2, fetch_form)   # scanned meanwhile
         later.start()
         self.assertTrue(phone.push(self.conn, self.me, fetch=lambda url, timeout: None, wait=3, scan=True)["ok"])
         later.join()
@@ -2902,8 +2911,18 @@ class VoiceTest(unittest.TestCase):
         self.addCleanup(port.server_close)
         self.addCleanup(port.shutdown)
         base = f"http://127.0.0.1:{port.server_address[1]}"
+        got = phone._event(self.me)
+        got.clear()
         with urllib.request.urlopen(f"{base}/phone/{key}") as r:
             self.assertEqual(r.read().decode(), page)
+        self.assertTrue(got.wait(3))
+        # A phone whose network drops in the middle has not got it.
+        got.clear()
+        with socket.create_connection(port.server_address) as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))      # gone without a goodbye
+            s.sendall(f"GET /phone/{key} HTTP/1.0\r\n\r\n".encode())
+            s.recv(100)
+        self.assertFalse(got.wait(1))
         with mock.patch.object(phone, "tailscale_address", lambda: None), urllib.request.urlopen(f"{base}/phone/{key}/today") as r:
             self.assertEqual(json.loads(r.read())["reminders"], phone.glance(self.conn, key)["reminders"])
         with self.assertRaises(urllib.error.HTTPError):
@@ -2975,6 +2994,76 @@ class VoiceTest(unittest.TestCase):
         for broken in (offline, lambda url: b"<html>"):
             with self.assertRaisesRegex(db.ValidationError, "GitHub did not answer"):
                 phone.app_release(fetch=broken)
+
+    def test_installing_over_wifi(self):
+        class Phone(adb.Adb):
+            """A phone that scans and pairs, and an adb that only says so."""
+            def __init__(self, says="Success", pairs=True):
+                self.says, self.pairs, self.did = says, pairs, []
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                self.did.append("closed")
+
+            def _ask(self, *args, timeout=20):
+                self.did.append(" ".join(args))
+                if args[:2] == ("mdns", "services"):
+                    name = re.search(r"S:([^;]+);", self.qr).group(1)
+                    return ("List of discovered mdns services\n"
+                            f"{name}\t_adb-tls-pairing._tcp\t192.168.1.9:40001\n"
+                            "adb-OTHER-x\t_adb-tls-connect._tcp\t192.168.1.8:40009\n"
+                            "adb-MINE-y (2)\t_adb-tls-connect._tcp\t192.168.1.9:40002\n")
+                if args[0] == "pair":
+                    return "Successfully paired to 192.168.1.9:40001 [guid=adb-MINE-y]" if self.pairs else "Failed: Wrong password"
+                return {"connect": f"connected to {args[-1]}", "-s": self.says if "install" in args else "device"}[args[0]]
+
+        def install(fake, typed=None):
+            job = adb.Job()
+            with mock.patch.object(phone, "_qr", lambda text: setattr(fake, "qr", text) or "<svg>"):
+                adb._run(job, typed, tool=lambda job: fake, apk=lambda folder: folder / "Budgy.apk")
+            return job.status()
+
+        ok = Phone()
+        self.assertEqual(install(ok)["state"], "done")
+        self.assertRegex(ok.qr, r"^WIFI:T:ADB;S:budgy-\w+;P:\w{12};;$")
+        self.assertIn("connect 192.168.1.9:40002", ok.did)                  # its own, under the name "(2)"
+        self.assertTrue(all("192.168.1.9:40002" in d for d in ok.did if d.startswith("-s")))
+        self.assertIn("adb_wifi_enabled 0", ok.did[-2])
+        self.assertEqual(ok.did[-1], "closed")
+
+        typed = adb._typed({"address": "100.64.0.7", "code": "123 456", "pair_port": "37123", "port": "41235"})
+        far = Phone()
+        self.assertEqual((typed, install(far, typed)["state"]), (("100.64.0.7:37123", "123456", "100.64.0.7:41235"), "done"))
+        self.assertNotIn("mdns services", far.did)
+
+        for fake, why in ((Phone(pairs=False), "did not pair"), (Phone("Failure [INSTALL_FAILED_USER_RESTRICTED: x]"), "Install via USB"),
+                          (Phone("Failure [INSTALL_FAILED_NEW_ONE]"), "INSTALL_FAILED_NEW_ONE")):
+            got = install(fake)
+            self.assertEqual(got["state"], "failed")
+            self.assertIn(why, got["say"])
+            self.assertEqual(fake.did[-1], "closed")
+
+        job = adb.Job()
+        job.stop()
+        adb._run(job, tool=lambda job: ok, apk=lambda folder: folder / "x")
+        self.assertEqual(job.status()["state"], "stopped")
+
+        good = {"address": "192.168.1.9", "code": "123456", "pair_port": "1", "port": "2"}
+        for wrong in ({"address": ""}, {"address": "8.8.8.8"}, {"address": "127.0.0.1"}, {"code": "12345"}, {"port": "x"}, {"port": "1"}, {"port": "99999"}):
+            with self.assertRaises(db.ValidationError):
+                adb._typed(good | wrong)
+
+    def test_the_app_to_install_is_the_one_released(self):
+        def github(sha):
+            latest = json.dumps({"file": "Budgy-1.apk", "sha256": sha}).encode()
+            return lambda url, most: latest if url.endswith("latest.json") else b"the app"
+        with tempfile.TemporaryDirectory() as folder:
+            file = adb._apk(Path(folder), fetch=github(hashlib.sha256(b"the app").hexdigest()))
+            self.assertEqual(file.read_bytes(), b"the app")
+            with self.assertRaisesRegex(db.ValidationError, "could not be fetched"):
+                adb._apk(Path(folder), fetch=github("0" * 64))
 
     def test_default_account_fills_in_with_a_warning(self):
         mou = db.add_person(self.conn, {"name": "Mou", "telegram": "4242"})["id"]

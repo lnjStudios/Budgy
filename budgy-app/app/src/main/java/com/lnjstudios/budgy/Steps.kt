@@ -27,9 +27,9 @@ class Step(val name: String, val why: String, val done: Boolean, val popup: Bool
 class Steps(private val screen: Screen, private val changed: () -> Unit) {
     fun all() = listOfNotNull(
         Step("Budgy's form", "On the server open Prefs > Automation > Automate Phone > Sync to phone. Paste your link here, or use the QR.", FormPage(screen).ready, open = ::askLink),
-        Step("Notifications", "To ask you what a payment was, and to remind you.", Build.VERSION.SDK_INT < 33 || has(Manifest.permission.POST_NOTIFICATIONS), true) { screen.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1) },
+        Step("Show notifications", "Budgy's own: to ask you what a payment was, and to remind you.", Build.VERSION.SDK_INT < 33 || has(Manifest.permission.POST_NOTIFICATIONS), true) { screen.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1) },
         Step("Bank SMS", "Reads the amount and shop from bank messages. They stay on this phone.", has(Manifest.permission.RECEIVE_SMS), true) { screen.requestPermissions(arrayOf(Manifest.permission.RECEIVE_SMS), 2) },
-        Step("Payment app alerts", "Turn on notification access for Budgy. It reads only the payment apps you pick.", listening()) {
+        Step("Read payment notifications", "GPay's and the like, to see that you paid: turn on notification access for Budgy. It reads only the payment apps you pick.", listening()) {
             val own = Intent("android.settings.NOTIFICATION_LISTENER_DETAIL_SETTINGS").putExtra("android.provider.extra.NOTIFICATION_LISTENER_COMPONENT_NAME", ComponentName(screen, PaymentListener::class.java).flattenToString())
             go(own, Intent(Android.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         },

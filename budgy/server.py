@@ -5,6 +5,7 @@ handler gets the request and returns (status, payload).
 """
 
 import base64
+import contextlib
 import json
 import os
 import re
@@ -18,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import ai, backup, bonds, cas, connections, db, documents, exports, goals, groww, health, income, kite, ledger, phone, reminders, snapshots, sources, statement, tasker, telegram, usual, voice, wealth
+from . import adb, ai, backup, bonds, cas, connections, db, documents, exports, goals, groww, health, income, kite, ledger, phone, reminders, snapshots, sources, statement, tasker, telegram, usual, voice, wealth
 
 STATIC_DIR = (Path(__file__).resolve().parent / "static").resolve()
 CONTENT_TYPES = {
@@ -372,6 +373,9 @@ ROUTES = [(method, re.compile(f"^{pattern}$"), handler) for method, pattern, han
     ("GET", "/api/phone-form", lambda r: (200, phone.form(r.conn, r.who, copy=r.param("copy") == "1"))),
     ("GET", "/api/phone-form/sync", lambda r: (200, phone.sync(r.conn, r.who))),
     ("GET", "/api/phone-form/app", lambda r: (200, phone.app_release())),
+    ("GET", "/api/phone-form/install", lambda r: (200, adb.status(r.param("id")))),
+    ("POST", "/api/phone-form/install", lambda r: (200, adb.start(r.body))),
+    ("POST", "/api/phone-form/install/stop", lambda r: (200, adb.stop(r.body.get("id")))),
     ("GET", "/api/phone-form/mdr", lambda r: (200, Download(phone.MDR_NAME, "application/octet-stream", phone.mdr()))),
     ("GET", "/api/phone-form/tasker", lambda r: (200, Download(tasker.NAME, "application/octet-stream", tasker.project()))),
     ("GET", "/api/phone-form/setup", lambda r: (200, phone.setup_sync(r.param("file")))),
@@ -516,8 +520,21 @@ class PhoneHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
+        self.send_header("Connection", "close")
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+            if form and status == 200 and self._arrived():
+                with contextlib.closing(db.connect()) as conn:
+                    phone.received(conn, form[1], body.decode())
+        except OSError:
+            pass        # the phone's network dropped: it asks again
+
+    def _arrived(self):
+        """Whether the phone got all of it: it then hangs up. Sent only means it left here."""
+        self.connection.settimeout(15)
+        self.connection.shutdown(socket.SHUT_WR)
+        return self.connection.recv(1) == b""
 
     def log_message(self, fmt, *args):
         pass

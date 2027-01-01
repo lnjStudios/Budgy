@@ -20,7 +20,12 @@ Three apps can do the phone's side; pick one in **Prefs > Automation > Automate 
 one on a phone, or a payment asks twice:
 
 - **Budgy's own app**: Install (a QR), allow what it asks for, Sync to phone. It needs nothing below but the
-  group and the bot.
+  group and the bot. If Android or Play Protect blocks the download, use **Install over Wi-Fi** beside it: turn on
+  the phone's Wireless debugging (Android 11+), tap Pair device with QR code there and scan with the scanner it
+  opens (the camera app takes the code for a Wi-Fi network), and Budgy installs it from the computer. Both must be on
+  the same Wi-Fi; another phone's hotspot works, the phone's own does not. For a phone
+  elsewhere on your Tailscale, type the pairing code instead. Afterwards turn Developer options off again if a bank
+  app complains about it.
 - **Tasker**: [its project](#with-tasker), written by Budgy.
 - **MacroDroid**: the rest of this page.
 

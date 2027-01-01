@@ -4,7 +4,7 @@ Budgy's Android app: logs a payment the moment it happens, keeps it on the phone
 on the laptop. It replaces MacroDroid first, then Telegram. The ledger itself is the rest of this repo (`..`,
 its own `AGENTS.md`); `../docs/phone-popup.md` describes the MacroDroid setup this must match.
 
-**State:** steps 1 and 3 of the plan, plus figures, reminders, themes, QR setup, updating itself (0.9), the form as the front page (0.10), and bills that crop themselves, full-page syncs and an update page (0.11), tested on the emulators with a stand-in Budgy, Telegram and GitHub.
+**State:** steps 1 and 3 of the plan, plus figures, reminders, themes, QR setup, updating itself (0.9), the form as the front page (0.10), and bills that crop themselves, full-page syncs and an update page (0.11), syncs that survive a bad network (0.12), tested on the emulators with a stand-in Budgy, Telegram and GitHub.
 In use on the owner's OnePlus; GPay itself, OxygenOS, Funtouch and what Play Protect makes of an update can only be tested there.
 
 ## Build / run
@@ -47,6 +47,8 @@ In use on the owner's OnePlus; GPay itself, OxygenOS, Funtouch and what Play Pro
 - `Mic.kt`: the recorder, and `heard`: the pop-up after a recording (what the phone heard, the amount, Save). Held in the form, or `VoiceActivity` for a notification's Say it, which starts by itself.
 - `Bell.kt`: port 8768, opened by `PaymentListener` (which Android keeps alive) and by every screen: Budgy on the laptop rings it (`GET /budgy-update`, `phone.push`) as it starts and from Sync to phone; the phone then fetches with its own link.
   The button's ring carries `Budgy-Asked`: with a Budgy screen in front `Cover.kt` takes the whole page (copying, tick, fades), else a "Synced" notification (Android lets no app open a page over another). A ring as Budgy starts only toasts, when the form changed.
+  Syncs asked for go through `OneSync.kt` (one at a time, one answer: a second ring joins the first, a tick is never followed by a failure from the same press) and `Refresh.all`, which keeps trying for 12 s over a network that drops; the form in but the figures not is still "Synced" (`FormPage.Mostly`). A new cover takes the old one's place, never on top of it.
+  To see it: `adb shell screenrecord` while a stand-in Budgy drops requests, then look at the frames.
   Try it on an emulator: `adb emu redir add tcp:8768:8768`, then `curl http://127.0.0.1:8768/budgy-update`.
 - Voice notes and `BillActivity.kt`: a recording (OGG Opus, Android 10+) or a bill's photo, gallery picture or
   PDF, saved by `Notes.kt` as an entry with a `file` (`files/notes`, deleted once sent) and sent by the bot as a voice note or a document (not a photo: Telegram shrinks those). The laptop's
@@ -101,7 +103,7 @@ In use on the owner's OnePlus; GPay itself, OxygenOS, Funtouch and what Play Pro
   `BUDGY_KEY_PASSWORD` from `~/.gradle/gradle.properties`; without them the release APK is unsigned.
   `./run.sh apk` builds the one to install by hand; `./run.sh release "what is new"` also pushes it to GitHub over the repo's own SSH remote, for the phones to update
   themselves from: branch `app-release` of the public repo, one commit replaced each time (never commit to it by hand; GitHub Releases would need an API login). Raise `versionCode` and `versionName` first; always the same key.
-- Play Protect blocks an APK opened from a chat, browser or file manager that asks for SMS or notification access. So the first install is by adb; after that Budgy updates itself.
+- Play Protect blocks an APK opened from a chat, browser or file manager that asks for SMS or notification access. So the first install is by adb, which Prefs > Automation > Automate Phone > Install over Wi-Fi does for anyone (`../budgy/adb.py`); after that Budgy updates itself.
   Never commit the key, its password, or a bot token.
 - Debug builds are `com.lnjstudios.budgy.debug`, signed with the debug key, so they sit beside the real
   app. They are not registered: install them with adb.

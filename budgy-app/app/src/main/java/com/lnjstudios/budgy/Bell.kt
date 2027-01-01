@@ -37,7 +37,8 @@ object Bell {
         val near = who.inetAddress.isSiteLocalAddress || who.inetAddress.hostAddress.orEmpty().startsWith("100.")
         val ok = near && asked.startsWith("GET /budgy-update ")
         who.getOutputStream().write("HTTP/1.1 ${if (ok) "200 OK" else "404 Not Found"}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
-        if (ok && System.currentTimeMillis() - rangAt > 5_000) { rangAt = System.currentTimeMillis(); thread { look(app, pressed = "\nbudgy-asked:" in asked.lowercase()) } }
+        val pressed = "\nbudgy-asked:" in asked.lowercase()
+        if (ok && (pressed || System.currentTimeMillis() - rangAt > 5_000)) { rangAt = System.currentTimeMillis(); thread { look(app, pressed) } }
         Unit
     } catch (e: IOException) { /* it hung up */ }
 
@@ -45,13 +46,13 @@ object Bell {
      *  page over another). By itself: only a word, when something new came while Budgy is open. */
     private fun look(app: Context, pressed: Boolean) {
         val screen = Screen.front
-        if (pressed && screen != null) return screen.runOnUiThread { if (!screen.isDestroyed) screen.sync() }
+        if (pressed && screen != null && !Cover.up && !OneSync.of.justNow) return screen.runOnUiThread { if (!screen.isDestroyed) screen.sync() }
         val form = FormPage(app)
         val had = form.mark
-        val wrong = try { Refresh.now(app, all = true); null } catch (e: IOException) { e }
+        val wrong = OneSync.of.run { Refresh.all(app) }
         Reminders.ring(app)
-        if (wrong != null && wrong !is FormPage.Near) return
-        if (pressed) Notices.synced(app)
-        else if (form.mark != had) Screen.front?.runOnUiThread { Toast.makeText(app, "Budgy sent a new form", Toast.LENGTH_SHORT).show() }
+        if (wrong != null && wrong !is FormPage.Mostly) return
+        if (pressed && screen == null) Notices.synced(app)
+        else if (!pressed && form.mark != had) Screen.front?.runOnUiThread { Toast.makeText(app, "Budgy sent a new form", Toast.LENGTH_SHORT).show() }
     }
 }

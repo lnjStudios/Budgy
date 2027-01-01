@@ -6,7 +6,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.inputmethod.InputMethodManager
-import java.io.IOException
+import java.lang.ref.WeakReference
 import kotlin.concurrent.thread
 
 /** The page over everything while Budgy syncs: the bird at work, then a tick, and it fades away by itself. */
@@ -22,7 +22,9 @@ class Cover(private val screen: Screen, what: String) {
         screen.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(root.windowToken, 0)
         (bird.layoutParams as android.widget.LinearLayout.LayoutParams).gravity = Gravity.CENTER
         root.addView(page, MATCH_PARENT, MATCH_PARENT)
-        page.animate().alpha(1f).setDuration(180).start()
+        // In place of the last one, which may still be saying that it failed: under this, it would come back into sight.
+        last?.get()?.takeIf { it.page.isAttachedToWindow }?.let { page.alpha = 1f; it.gone() } ?: page.animate().alpha(1f).setDuration(180).start()
+        last = WeakReference(this)
         bird.busy()
     }
 
@@ -31,21 +33,30 @@ class Cover(private val screen: Screen, what: String) {
 
     /** Long enough on screen to be seen at all. */
     private fun after(least: Long, then: () -> Unit) { page.postDelayed(then, maxOf(0, since + least - SystemClock.uptimeMillis())) }
-    private fun leave(wait: Long) { page.postDelayed({ page.animate().alpha(0f).setDuration(350).withEndAction { (page.parent as? ViewGroup)?.removeView(page) }.start() }, wait) }
+    private fun leave(wait: Long) { page.postDelayed({ page.animate().alpha(0f).setDuration(350).withEndAction(::gone).start() }, wait) }
+    private fun gone() { (page.parent as? ViewGroup)?.removeView(page) }
+
+    companion object {
+        private var last: WeakReference<Cover>? = null
+        /** One is at work right now: a second sync joins it instead of covering it. */
+        @Volatile var up = false
+    }
 }
 
 /** Fetches the form, the reminders and the figures, with the page over it. On the main thread; `after` too. */
 fun Screen.sync(after: () -> Unit = {}) {
-    val cover = Cover(this, "Getting your latest form…")
+    val cover = if (Cover.up) null else Cover(this, "Getting your latest form…")
+    if (cover != null) Cover.up = true
     val app = applicationContext
     thread {
-        val wrong = try { Refresh.now(app, all = true); null } catch (e: IOException) { e }
+        val wrong = OneSync.of.run { Refresh.all(app) }
         Reminders.ring(app)
         runOnUiThread {
+            if (cover != null) Cover.up = false
             when (wrong) {
-                null -> cover.done("Synced", "Form, reminders and figures are up to date")
-                is FormPage.Near -> cover.done("Synced", "Form and reminders are up to date. ${FormPage.Near.WHY}")
-                else -> cover.wrong(wrong.message!!)
+                null -> cover?.done("Synced", "Form, reminders and figures are up to date")
+                is FormPage.Mostly -> cover?.done("Synced", wrong.message!!)
+                else -> cover?.wrong(wrong.message!!)
             }
             after()
         }

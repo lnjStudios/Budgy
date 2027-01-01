@@ -5,7 +5,7 @@
 // (Documents are in Spend > Review.)
 
 import { $, el, icon, api, base64, sizeText, state, themeMode, setTheme, money, dateShort, dateFull, dayFull, ordinal, plural, whoQuery, defaultPerson, peopleOptions, multiPerson } from "./core.js";
-import { card, cardHead, addButton, row, openSheet, openInfo, toast } from "./ui.js";
+import { card, cardHead, addButton, row, openSheet, openInfo, openPanel, toast } from "./ui.js";
 import { showAccounts, showIncome, scheduleText } from "./plan.js";
 import { goBack, snapWhen } from "./snapshots.js";
 
@@ -933,9 +933,64 @@ async function installBudgy() {
     el("ol", { class: "note steps" },
       el("li", { text: "Scan it on an Android phone. It downloads from Budgy's GitHub." }),
       el("li", { text: "Open the file and allow installs from that browser when Android asks." }),
-      el("li", { text: "If Play Protect stops it: More details > Install anyway. Where that is not offered, install it from this computer with adb." })),
+      el("li", { text: "If Play Protect stops it: More details > Install anyway. Where that is not offered, use Install over Wi-Fi." })),
     el("p", { class: "note", style: "margin-top:12px", text: "After that it updates itself." }),
     el("div", { class: "sheet-extra" }, el("a", { class: "btn small", href: a.url }, icon("download"), "Download here")));
+}
+
+// The same app put on the phone from this computer, over its Wireless debugging (budgy/adb.py): for when the
+// download is blocked. `typed`: what the phone shows, for one that cannot scan or be heard (Tailscale).
+async function installOverWifi(typed, started) {
+  const phoneSays = el("div", { class: "phone-wait", role: "status" }), code = el("div"), sheet = $("sheet");
+  const steps = [
+    "Put the phone and this computer on the same Wi-Fi. Another phone's hotspot works; this phone's own does not.",
+    "On the phone, open Settings > About phone and tap Build number 7 times. That turns on Developer options (Android 11 or newer).",
+    "In Developer options turn on Wireless debugging, then tap its name to open it.",
+    "Tap Pair device with QR code, and scan the code below with the scanner that opens. Not with the camera app: it takes the code for a Wi-Fi network and cannot join it.",
+  ];
+  let job = started ?? await api("POST", "/api/phone-form/install");
+  const { id } = job;
+  openPanel("Install over Wi-Fi", !typed && el("ol", { class: "note steps", style: "margin-bottom:16px" }, steps.map((text) => el("li", { text }))), code, phoneSays,
+    el("p", { class: "note", style: "margin-top:12px", text: "Budgy turns Wireless debugging off again when it is done. Some bank apps refuse to open while Developer options is on: turn that off yourself." }),
+    el("div", { class: "sheet-extra" }, el("button", { type: "button", class: "btn small", onclick: () => typeCode(typed) }, "Type a code instead")),
+    el("div", { class: "sheet-actions" }, el("button", { type: "button", class: "btn", onclick: () => sheet.close() }, "Cancel")));
+  let drawn = "";
+  const open = () => sheet.open && sheet.contains(phoneSays);
+  while (open()) {
+    if (job.svg !== drawn) code.replaceChildren(...((drawn = job.svg) ? [qrBox(job.svg, "QR code to pair the phone")] : []));
+    if (job.state === "done") {
+      openInfo("Install over Wi-Fi", bigTick("Installed", "Budgy is open on the phone. Sync to phone comes next"));
+      return;
+    }
+    if (job.state === "failed" || job.state === "stopped") {
+      phoneSays.replaceChildren(el("span", { class: "due", text: job.say || "Stopped: another install was started." }),
+        el("button", { type: "button", class: "btn small", onclick: () => (typed ? typeCode(typed) : installOverWifi().catch((err) => toast(err.message))) }, "Try again"));
+      return;
+    }
+    phoneSays.replaceChildren(el("span", { class: "spinner", "aria-hidden": "true" }), el("span", { text: job.say }));
+    await new Promise((next) => setTimeout(next, 1000));
+    job = await api("GET", `/api/phone-form/install?id=${id}`).catch((err) => ({ state: "failed", say: err.message, svg: "" }));
+  }
+  api("POST", "/api/phone-form/install/stop", { id }).catch(() => {});   // closed before it was done
+}
+
+function typeCode(values = {}) {
+  openSheet({
+    values,
+    title: "Install with a code",
+    submitLabel: "Install",
+    intro: el("p", { class: "note", style: "margin-bottom:16px", text: "For a phone elsewhere on your Tailscale, or one the QR does not reach. On the phone open Wireless debugging and tap Pair device with pairing code. Keep that box open while you type." }),
+    fields: [
+      { name: "address", label: "Phone's address", placeholder: "100.64.0.7", autofocus: true, hint: "Its Tailscale address (in the Tailscale app), or on the same Wi-Fi the one in the box, before the colon" },
+      { name: "code", label: "Pairing code", placeholder: "123456", half: true },
+      { name: "pair_port", label: "Port in that box", placeholder: "37123", half: true, tip: "The number after the colon in the pairing box" },
+      { name: "port", label: "Port on the page behind it", placeholder: "41235", tip: "Under IP address and port on the Wireless debugging page. It differs from the one in the box" },
+    ],
+    async onSubmit(v) {
+      const job = await api("POST", "/api/phone-form/install", v);
+      setTimeout(() => installOverWifi({ ...v, code: "" }, job).catch((err) => toast(err.message)));   // once this sheet has closed
+    },
+  });
 }
 
 // Tasker's project or MacroDroid's macros: a QR downloads the file on the phone over Wi-Fi; Download saves it here.
@@ -946,14 +1001,9 @@ async function setUpApp(app) {
     el("div", { class: "sheet-extra" }, el("a", { class: "btn small", href: app.download, download: app.file }, icon("download"), "Download here")));
 }
 
-// A big tick over the whole page that fades by itself.
-function popTick(title, about) {
-  const pop = el("div", { class: "synced-over", role: "status" }, el("div", { class: "synced" },
-    el("span", { class: "synced-mark" }, svgTick()), el("b", { text: title }), el("small", { text: about })));
-  document.body.append(pop);
-  setTimeout(() => pop.classList.add("gone"), 1700);
-  setTimeout(() => pop.remove(), 2200);
-}
+// A big tick, inside the sheet that was waiting for it.
+const bigTick = (title, about) => el("div", { class: "synced", role: "status" },
+  el("span", { class: "synced-mark" }, svgTick()), el("b", { text: title }), el("small", { text: about }));
 
 // The phone form's own tick (phone_form.html's #done), drawn in as it appears.
 function svgTick() {
@@ -1011,7 +1061,7 @@ function phoneCard(bot) {
         const s = await api("GET", `/api/phone-form/sync?who=${p.id}`);
         const code = qrBox(s.svg, `QR code to sync ${p.name}'s phone form`);
         // Budgy asks the phone to fetch at once (when it knows where it is) and waits; scanning the
-        // QR does the same. Either way, the tick pops up once the phone has fetched it.
+        // QR does the same. Either way, the tick shows once the phone has fetched it.
         const status = el("div", { class: "phone-wait", role: "status" });
         const sheet = $("sheet");
         const wait = async () => {
@@ -1024,8 +1074,8 @@ function phoneCard(bot) {
           // MacroDroid or Tasker, still on the phone, answers when Budgy's app does not.
           const wrong = r.ok && app.key === "budgy" && r.by === "other" ? "Tasker or MacroDroid took it, not Budgy's app. Open Budgy on the phone, then try again." : r.ok ? "" : r.said;
           if (!wrong) {
-            sheet.close();
-            popTick("Synced", `${p.name}'s phone has the latest form`);
+            code.hidden = true;
+            status.replaceChildren(bigTick("Synced", `${p.name}'s phone has the latest form`));
           } else {
             status.replaceChildren(el("span", { class: "due", text: wrong }), el("button", { type: "button", class: "btn small", onclick: wait }, "Try again"));
           }
@@ -1050,6 +1100,7 @@ function phoneCard(bot) {
     const app = PHONE_APPS.find((a) => a.key === key) || PHONE_APPS[0];
     about.textContent = app.about;
     buttons.replaceChildren(
+      app.key === "budgy" ? el("button", { type: "button", class: "btn small", title: "When the download is blocked", onclick: attempt(() => installOverWifi()) }, "Install over Wi-Fi") : "",
       app.install ? el("button", { type: "button", class: "btn small primary", onclick: attempt(app.install) }, "Install")
         : el("a", { class: "btn small", href: `https://play.google.com/store/apps/details?id=${app.store}`, target: "_blank", rel: "noopener" }, "Install"),
       app.file ? el("button", { type: "button", class: "btn small primary", onclick: attempt(() => setUpApp(app)) }, `Set up ${app.label}`) : "");

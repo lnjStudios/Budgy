@@ -203,14 +203,13 @@ def _whose(key):
 
 def pulled(conn, key, seen=None):
     """What the update link sends: MARK and the copied page as base64. None for a key nobody has.
-    `seen`: the address the phone asked from, kept as where to reach it next time."""
+    `seen`: the address the phone asked from, kept as where to reach it next time. `received` once it has it."""
     person = _whose(key)
     if person is None:
         return None
     page = form(conn, person, copy=True)["html"]
     if seen and _home(seen):
         _meta(conn, f"phone.seen.{person}", seen)
-    _picked_up(conn, person, page)
     return MARK + base64.b64encode(page.encode()).decode()
 
 
@@ -333,10 +332,11 @@ def _digest(page):
     return hashlib.sha256(page.encode()).hexdigest()
 
 
-def _picked_up(conn, person_id, page):
-    """The phone fetched its form: remember what it has now, and wake a push waiting for it."""
-    _meta(conn, f"phone.has.{person_id}", _digest(page))
-    _event(person_id).set()
+def received(conn, key, sent):
+    """The phone has all of what `pulled` gave it: remember that, and wake a push waiting for it."""
+    if (person := _whose(key)) is not None:
+        _meta(conn, f"phone.has.{person}", _digest(base64.b64decode(sent.removeprefix(MARK)).decode()))
+        _event(person).set()
 
 
 def set_address(conn, person_id, data):

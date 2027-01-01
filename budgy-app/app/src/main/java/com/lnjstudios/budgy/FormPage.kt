@@ -97,10 +97,22 @@ class FormPage(private val context: Context) {
         }
     }
 
+    /** Again and again while Budgy does not answer, for that many milliseconds. */
+    fun <T> patiently(most: Long, work: () -> T): T {
+        val end = System.currentTimeMillis() + most
+        while (true) try { return work() } catch (e: Unreachable) {
+            if (System.currentTimeMillis() > end) throw e
+            Thread.sleep(1_500); down = null
+        }
+    }
+
     private class Unreachable : IOException("Budgy did not answer. Is it running on the server, and is Tailscale on?")
 
+    /** The form came, something else did not. */
+    open class Mostly(said: String) : IOException(said)
+
     /** The server is on this Wi-Fi and gave what it gives there; the figures it sends only over Tailscale. */
-    class Near : IOException("The form and reminders are up to date. $WHY") { companion object { const val WHY = "The month's figures come only with Tailscale on." } }
+    class Near : Mostly("The form and reminders are up to date. The month's figures come only with Tailscale on.")
 
     private class Said(why: String) : IOException(why)
 
