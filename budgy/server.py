@@ -479,22 +479,31 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class PhoneHandler(BaseHTTPRequestHandler):
-    """The Wi-Fi port: each person's phone form and the MacroDroid export, each behind its secret
-    link, and nothing else."""
+    """The Wi-Fi port: each person's phone form, their figures for Budgy's own app, and the MacroDroid
+    export, each behind its secret link, and nothing else."""
 
     def do_GET(self):
         path = urlparse(self.path).path
         form = re.fullmatch(r"/phone/([\w-]{20,64})", path)
+        today = re.fullmatch(r"/phone/([\w-]{20,64})/today", path)
         setup = re.fullmatch(r"/mdr/([\w-]{20,64})/" + re.escape(phone.MDR_NAME), path)
+        seen = self.client_address[0]
         conn = db.connect()
         try:
-            status, body = (200, phone.pulled(conn, form[1], seen=self.client_address[0])) if form else (200, phone.pulled_mdr(setup[1])) if setup else (404, None)
+            status = 200
+            if form:
+                body = phone.pulled(conn, form[1], seen=seen)
+            elif today:
+                body = phone.glance(conn, today[1], seen=seen)
+            else:
+                body = phone.pulled_mdr(setup[1]) if setup else None
         except db.ValidationError as exc:
             status, body, setup = 400, str(exc), None
         finally:
             conn.close()
         if body is None:
             status, body, setup = 404, "Not found.", None
+        body = json.dumps(body, ensure_ascii=False) if isinstance(body, dict) else body
         body = body if isinstance(body, bytes) else body.encode()
         self.send_response(status)
         if setup:   # a file to keep, never shown
@@ -520,7 +529,7 @@ def _phone_port():
         print(f"Phone update links are off: port {phone.LINK_PORT} is not free ({exc.strerror}).")
         return
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    print(f"Phone update links on port {phone.LINK_PORT} (the phone forms only)")
+    print(f"Phone update links on port {phone.LINK_PORT} (the phone forms and the app's figures only)")
 
 
 def _poll():
@@ -544,7 +553,7 @@ def _poll():
 
 def _push_phones():
     """Once Budgy is up: phones whose form changed since they last fetched it are asked to fetch it
-    again (phone.push_changed). A phone that does not answer is tried once more a few minutes later."""
+    again, and Budgy's app on the others to take fresh figures (phone.push_changed). A phone that does not answer is tried once more a few minutes later."""
     for wait in (20, 300):
         time.sleep(wait)
         conn = db.connect()
@@ -554,9 +563,9 @@ def _push_phones():
             for person_id, r in sent.items():
                 print(f"Phone form for {names.get(person_id, person_id)}: {r['said']}")
             if not sent and not any(p["address"] or p["seen"] for p in phone.phones(conn).values()):
-                print("Phone forms: no phone seen yet, so none sent. Each phone runs its Budgy update macro once to be found.")
+                print("Phone forms: no phone seen yet, so none sent. Scan Sync to phone on each once.")
             elif not sent:
-                print("Phone forms: every phone already has the latest, nothing sent.")
+                print("Phone forms: every phone already has the latest; Budgy's app was told to take fresh figures.")
             if all(r["ok"] for r in sent.values()):
                 return
         except Exception as exc:   # never stops Budgy
@@ -581,6 +590,10 @@ def _auto_backup():
         finally:
             conn.close()
         time.sleep(3600)
+
+
+# On Windows this option lets two programs share a port, so a second Budgy would not be stopped.
+ThreadingHTTPServer.allow_reuse_address = os.name != "nt"
 
 
 def _running(host, port):

@@ -61,11 +61,11 @@ def linked(conn):
 
 def phone_key(conn, text):
     """The sender key of a payment popup's message, posted by the household's bot for every phone:
-    a name on the first line, then labelled lines with an "Amount:" among them (or all on one line,
+    a name on the first line, then labelled lines with an "Amount:" or "Date:" among them (or all on one line,
     "Koustav | 150 | SBI | XYZ | Lunch"). None when it does not start with a person's name
     (full, or a first name only one person has)."""
     name, _, rest = text.strip().partition("\n")
-    if not re.search(r"(?im)^\s*amount\s*:", rest):
+    if not re.search(r"(?im)^\s*(amount|date)\s*:", rest):
         name, bar, _ = text.partition("|")
         if not bar:
             return None
@@ -75,6 +75,22 @@ def phone_key(conn, text):
     people = [(p["id"], p["name"].casefold()) for p in db.people(conn)]
     found = [i for i, n in people if n == name] or [i for i, n in people if n.split()[0] == name]
     return f"{PHONE}{found[0]}" if len(found) == 1 else None
+
+
+def phone_said(text):
+    """The caption Budgy's own app puts on a voice note or a bill: (when it was made, or None; its other
+    lines in one: "Amount: 150; Paid to: X"). A note can reach the chat long after it was made."""
+    made, more = None, []
+    for line in text.strip().splitlines()[1:]:
+        label, _, value = (x.strip() for x in line.partition(":"))
+        if label.casefold() == "date":
+            try:
+                made = datetime.fromisoformat(value)
+            except ValueError:
+                pass
+        elif label.casefold() != "sent":
+            more.append(f"{label}: {value}" if value else label)
+    return made, "; ".join(x for x in more if x)
 
 
 def context(conn):
@@ -160,7 +176,9 @@ def prompt(ctx, note):
     past = past_lines(ctx, who)
     only = {"bill" if bill else "voice" if voiced else "text", "linked" if who else "unlinked"}
     phone = (note.get("sender_key") or "").startswith(PHONE)
-    for name, applies in (("phone", phone), ("caption", bill and text), ("others", who and others and not phone), ("debtors", ctx.get("debtors")),
+    if phone and (bill or voiced):
+        text = phone_said(text)[1]
+    for name, applies in (("phone", phone and not bill and not voiced), ("caption", bill and text), ("about", voiced and phone and text), ("others", who and others and not phone), ("debtors", ctx.get("debtors")),
                           ("tags", ctx.get("tags")), ("past", past),
                           ("usual", items and (voiced or "usual" in text.casefold()))):
         if applies:
@@ -216,8 +234,9 @@ def phone_spends(text, spends):
     spends = [s for s in spends if isinstance(s, dict)]
     match = next(((m, kind) for p, kind in SHARES if (m := p.fullmatch(lines.get("share", "")))), None)
     try:
-        amount = float(lines.get("amount", "").replace(",", ""))
-    except ValueError:
+        # A voice note's or a bill's may not have been typed: the one the model found, then.
+        amount = float(lines.get("amount", "").replace(",", "") or (len(spends) == 1 and spends[0].get("amount")) or 0)
+    except (TypeError, ValueError):
         amount = 0
     if not match or amount <= 0:
         return [{**s, "tags": tags} for s in spends]
@@ -356,7 +375,14 @@ def _take(conn, messages, today, tally):
         text = (m.get("text") or "").strip()
         if m.get("media") is None and not text:
             continue  # a sticker or a file that is not a bill: nothing to log
-        sender_key = (m.get("media") is None and phone_key(conn, text)) or (BOT if m.get("bot") else m.get("sender_key"))
+        media = m.get("media") is not None
+        sent_at = m["sent_at"]
+        # A voice note or bill counts as a phone's only from the bot: a person's own caption is just words.
+        sender_key = ((not media or m.get("bot")) and phone_key(conn, text)) or (BOT if m.get("bot") else m.get("sender_key"))
+        if media and (sender_key or "").startswith(PHONE):
+            made = phone_said(text)[0]
+            if made and made < datetime.fromisoformat(sent_at):
+                sent_at = made.isoformat(timespec="seconds")
         if text.startswith("/") and m.get("media") is None:
             reply = answer(conn, text, today)
             replies.append(reply)
@@ -369,7 +395,7 @@ def _take(conn, messages, today, tally):
             conn.execute(
                 """INSERT INTO inbox (message_id, sent_at, sender, sender_key, kind, status, audio, mime, reply, resolved_at, text)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (m["message_id"], m["sent_at"], m.get("sender") or "", sender_key, *row, text or None))
+                (m["message_id"], sent_at, m.get("sender") or "", sender_key, *row, text or None))
     return replies
 
 
@@ -670,6 +696,10 @@ def listing(conn):
         who = people.get(r["sender_key"])                # the Budgy person it is from
         out["person"], out["person_id"] = (who["name"], who["id"]) if who else (None, None)
         out["bot"] = r["sender_key"] == BOT
+        sent = re.search(r"(?m)^Sent: (voice note|bill)$", r["text"] or "") if (r["sender_key"] or "").startswith(PHONE) else None
+        if sent:                                          # from Budgy's app: its caption still says so once the file is cleared
+            out["bill"], out["voice"] = sent[1] == "bill", sent[1] == "voice note"
+            out["text"] = phone_said(r["text"])[1]        # without the name and time, which are shown anyway
         # What each approved proposal is now: edited since, or deleted (None).
         out["entries"] = [ledger.get_transaction(conn, p["txn_id"]) for p in out["proposals"] if p.get("txn_id")]
         out["reading"] = reading.get(r["id"])           # being read right now: by which model, since when

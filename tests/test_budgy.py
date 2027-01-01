@@ -10,7 +10,7 @@ import shutil
 import tempfile
 import threading
 import unittest
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from unittest import mock
 
 os.environ["BUDGY_DB"] = os.path.join(tempfile.mkdtemp(), "test.db")
@@ -2625,6 +2625,30 @@ class VoiceTest(unittest.TestCase):
         db.remove_person(self.conn, mou, {"into": self.me})
         self.assertEqual(voice.listing(self.conn)["waiting"][0]["person_id"], self.me)
 
+    def test_the_apps_voice_notes_and_bills(self):
+        mou = db.add_person(self.conn, {"name": "Mou Das"})["id"]
+        sbi = ledger.add_account(self.conn, {"name": "Mou SBI", "person_id": mou})["id"]
+        spends = [{"kind": "expense", "amount": 150, "account": "SBI", "category": "Lunch", "note": "Lunch", "confidence": 0.9}]
+        made = self.TODAY - timedelta(days=2)
+        say = lambda what, more="": f"Mou Das\nDate: {made} 13:05:09\nSent: {what}\n{more}".strip()
+        def post(i, text, mime, **more):
+            return {**self.note(i, text=text, audio=b"bytes"), "mime": mime, "sender": "Budgy phones", "sender_key": "777", "bot": True, **more}
+        voice.check(self.conn, exchange=self.chat([
+            post(70, say("voice note", "Amount: 150\nPaid to: ABC STORES"), "audio/ogg"), post(71, say("bill"), "image/jpeg"),
+            post(72, say("bill"), "image/jpeg", bot=False)], []), fetch=self.gemini(spends), today=self.TODAY)
+        spoken, bill, other = voice.listing(self.conn)["waiting"]
+        self.assertEqual([n["person"] for n in (spoken, bill, other)], ["Mou Das", "Mou Das", None])
+        self.assertEqual([(n["voice"], n["bill"], n["text"]) for n in (spoken, bill)],
+                         [(True, False, "Amount: 150; Paid to: ABC STORES"), (False, True, "")])
+        # The day it was made, not the day the phone found internet.
+        self.assertEqual((spoken["sent_at"], spoken["proposals"][0]["day"], spoken["proposals"][0]["account_id"]),
+                         (f"{made}T13:05:09", made.isoformat(), sbi))
+        sent = [b["contents"][0]["parts"][0]["text"] for b in self.sent_to_gemini]
+        self.assertIn('The phone adds: "Amount: 150; Paid to: ABC STORES"', sent[0])
+        self.assertNotIn("payment popup", sent[0])
+        self.assertNotIn("Caption", sent[1])
+        self.assertNotIn("Mou Das\n", sent[0] + sent[1])
+
     def test_the_chat_is_checked_as_the_server_starts(self):
         from unittest import mock
         from budgy import server
@@ -2656,6 +2680,9 @@ class VoiceTest(unittest.TestCase):
         self.assertEqual([(s["kind"], s["amount"], s.get("category")) for s in dinner], [("borrowed", 180, None), ("expense", 180, "Dinner")])
         cash = voice.phone_spends(head + "Category: \nAmount: 500\nAccount: Cash\nShare: borrowed from Riya", said())
         self.assertEqual([s["kind"] for s in cash], ["borrowed"])
+        # A voice note's amount may be only the phone's guess (Heard): the one the laptop made out counts.
+        spoken = voice.phone_spends("Me\nSent: voice note\nHeard: 30\nShare: lent to Rahul", said())
+        self.assertEqual([(s["kind"], s["amount"], s["person"]) for s in spoken], [("lent", 300, "Rahul")])
         # Tags alone set the tags; a popup with neither line (an older page) is left as read.
         self.assertEqual(voice.phone_spends(head + "Category: Lunch\nAmount: 300\nTags: office", said())[0]["tags"], ["office"])
         self.assertEqual(voice.phone_spends(head + "Category: Lunch\nAmount: 300", said()), said())
@@ -2741,7 +2768,17 @@ class VoiceTest(unittest.TestCase):
             called.append(url)
             phone.pulled(db.connect(), key, seen="192.168.1.23")
         r = phone.push(self.conn, self.me, fetch=phone_fetches, wait=2)
-        self.assertEqual((r["ok"], called), (True, ["http://192.168.1.23:8080/budgy-update"]))   # no link in it
+        self.assertEqual((r["ok"], called), (True, ["http://192.168.1.23:8768/budgy-update"]))   # no link in it
+        # Budgy's app first; a phone without it has MacroDroid.
+        called.clear()
+
+        def only_macrodroid(url, timeout):
+            if ":8768" in url:
+                called.append(url)
+                raise OSError("refused")
+            phone_fetches(url, timeout)
+        self.assertTrue(phone.push(self.conn, self.me, fetch=only_macrodroid, wait=2)["ok"])
+        self.assertEqual(called, ["http://192.168.1.23:8768/budgy-update", "http://192.168.1.23:8080/budgy-update"])
         # A typed address (a name the router knows, here an address) is tried first, the seen one after.
         phone.set_address(self.conn, self.me, {"address": "http://192.168.1.40:8090/"})
         called.clear()
@@ -2752,7 +2789,7 @@ class VoiceTest(unittest.TestCase):
                 raise OSError("no route")
             phone_fetches(url, timeout)
         self.assertTrue(phone.push(self.conn, self.me, fetch=first_away, wait=2)["ok"])
-        self.assertEqual(called[0], "http://192.168.1.40:8090/budgy-update")
+        self.assertEqual(called[:2], ["http://192.168.1.40:8768/budgy-update", "http://192.168.1.40:8090/budgy-update"])
         phone.set_address(self.conn, self.me, {"address": ""})
         import threading
         later = threading.Timer(0.2, lambda: phone.pulled(db.connect(), key, seen="192.168.1.23"))   # scanned meanwhile
@@ -2760,7 +2797,9 @@ class VoiceTest(unittest.TestCase):
         self.assertTrue(phone.push(self.conn, self.me, fetch=lambda url, timeout: None, wait=3, scan=True)["ok"])
         later.join()
         self.assertTrue(phone.phones(self.conn)[self.me]["last"]["ok"])
-        self.assertEqual(phone.push_changed(self.conn, fetch=phone_fetches, wait=2), {})   # nothing changed: not sent
+        called.clear()
+        self.assertEqual(phone.push_changed(self.conn, fetch=phone_fetches, wait=2), {})   # nothing changed: not sent,
+        self.assertEqual(called, ["http://192.168.1.23:8768/budgy-update"])                # only rung, for fresh figures
         ledger.add_category(self.conn, {"name": "Snacks", "kind": "expense", "person_id": self.me})
         self.assertTrue(phone.push_changed(self.conn, fetch=phone_fetches, wait=2)[self.me]["ok"])
 
@@ -2771,6 +2810,48 @@ class VoiceTest(unittest.TestCase):
         self.assertEqual(r["ok"], False)
         self.assertIn("did not answer", r["said"])
         self.assertIn("did not fetch", phone.push(self.conn, self.me, fetch=lambda url, timeout: None, wait=0)["said"])
+
+    def test_the_app_is_told_today(self):
+        import hashlib
+        from unittest import mock
+        from budgy import income, reminders
+        self.addCleanup(connections.clear, None, phone.LINKS)
+        key = phone._key(self.me)
+        mou = db.add_person(self.conn, {"name": "Mou"})["id"]
+        hers = ledger.add_account(self.conn, {"name": "Mou SBI", "person_id": mou})["id"]
+        lunch = next(c["id"] for c in ledger.categories(self.conn, mou) if c["name"] == "Lunch")
+        self.add(100, day=self.TODAY.isoformat())
+        self.add(900, day=self.TODAY.isoformat(), account_id=hers, category_id=lunch)
+        text = lambda i, words: dict(self.note(i, text=words, audio=None), sender="Budgy phones", sender_key="777", bot=True)
+        said = ["Me\nAmount: 80", "Me\nAmount: 90", "Me\nAmount: 70"]
+        spends = [{"kind": "expense", "amount": 80, "account": "Bank (UPI)", "category": "Lunch", "note": "Lunch", "confidence": 0.9}]
+        db.update_person(self.conn, self.me, {"name": "Me"})
+        voice.check(self.conn, exchange=self.chat([text(80 + i, w) for i, w in enumerate(said)], []), fetch=self.gemini(spends), today=self.TODAY)
+        notes = voice.listing(self.conn)["waiting"]
+        self.assertEqual(len(notes), 3)
+        voice.approve(self.conn, notes[0]["id"], {"index": 0}, today=self.TODAY)
+        voice.reject(self.conn, notes[1]["id"], {}, today=self.TODAY)
+        reminders.add(self.conn, {"title": "Pay the maid", "repeat": "month", "days": [self.TODAY.day], "person_id": None})
+        with mock.patch.object(phone, "tailscale_address", lambda: None):
+            got = phone.glance(self.conn, key, seen="192.168.1.23", today=self.TODAY)
+            self.assertIsNone(phone.glance(self.conn, "x" * 32))
+        plan = income.plan(self.conn, self.TODAY.year, self.TODAY.month, who=self.me, today=self.TODAY)
+        self.assertEqual(got["spent_today_paise"], plan["spent_today_paise"])
+        self.assertNotIn("Mou", str(got))                         # only their own money
+        self.assertNotIn(90000, [e["amount_paise"] for e in got["entries"]])
+        self.assertIsNone(got["plan"])                            # no income yet: no daily figure made up
+        self.assertEqual(got["notes"], [[hashlib.sha256(w.encode()).hexdigest()[:16], *s] for w, s in
+                                        zip(said, (["counted"], ["dropped"], ["waiting", 8000, -8000]))])   # what it was read as
+        self.assertIn("Pay the maid", [r["title"] for r in got["reminders"]])
+        # Figures over the open Wi-Fi: only the day's limit and where to ask instead, when Tailscale is there to encrypt them.
+        with mock.patch.object(phone, "tailscale_address", lambda: "100.64.0.9"):
+            bare = {"tailscale": "100.64.0.9:8767", "day": self.TODAY.isoformat(), "form": None, "limit_paise": None}
+            self.assertEqual(phone.glance(self.conn, key, seen="192.168.1.23", today=self.TODAY), bare)
+            income.set_income(self.conn, {"person_id": self.me, "amount": "60000", "payday": 1, "effective_from": f"{self.TODAY:%Y-%m}"})
+            plan = income.plan(self.conn, self.TODAY.year, self.TODAY.month, who=self.me, today=self.TODAY)
+            self.assertGreater(plan["today_paise"], 0)
+            self.assertEqual(phone.glance(self.conn, key, seen="192.168.1.23", today=self.TODAY), {**bare, "limit_paise": plan["today_paise"]})
+            self.assertIn("notes", phone.glance(self.conn, key, seen="100.64.0.7", today=self.TODAY))
 
     def test_phone_update_link_serves_only_the_form(self):
         import threading
@@ -2790,11 +2871,15 @@ class VoiceTest(unittest.TestCase):
         with mock.patch.object(phone, "lan_address", lambda: "192.168.1.9"):
             url = phone.link(self.conn, self.me)["url"]
             self.assertEqual(url, phone.link(self.conn, self.me)["url"])      # the same link every time
-            sync = phone.sync(self.conn, self.me)
+            with mock.patch.object(phone, "tailscale_address", lambda: None):
+                self.assertNotIn("away", phone.sync(self.conn, self.me)["scan"])
+            with mock.patch.object(phone, "tailscale_address", lambda: "100.64.0.9"):
+                sync = phone.sync(self.conn, self.me)
         # The QR hands the link to MacroDroid's own server on the phone, and the macro's check takes it.
         from urllib.parse import parse_qs, urlparse
         scan = urlparse(sync["scan"])
         self.assertEqual((scan.netloc, scan.path, parse_qs(scan.query)["link"]), ("localhost:8080", "/budgy-update", [url]))
+        self.assertEqual(parse_qs(scan.query)["away"], ["100.64.0.9:8767"])     # Budgy's own app: from anywhere
         self.assertRegex(url, sync["safe"])
         self.assertNotRegex("http://evil.example:8767/phone/abc", sync["safe"])
         self.assertTrue(sync["svg"].startswith("<svg viewBox"))
@@ -2817,6 +2902,10 @@ class VoiceTest(unittest.TestCase):
         base = f"http://127.0.0.1:{port.server_address[1]}"
         with urllib.request.urlopen(f"{base}/phone/{key}") as r:
             self.assertEqual(r.read().decode(), page)
+        with mock.patch.object(phone, "tailscale_address", lambda: None), urllib.request.urlopen(f"{base}/phone/{key}/today") as r:
+            self.assertEqual(json.loads(r.read())["reminders"], phone.glance(self.conn, key)["reminders"])
+        with self.assertRaises(urllib.error.HTTPError):
+            urllib.request.urlopen(f"{base}/phone/{'x' * 32}/today")
         # Configure MacroDroid: the newest export in data/<db>-content, its form scene given the loader.
         with self.assertRaisesRegex(db.ValidationError, "as Budgy.mdr"):
             phone.mdr()

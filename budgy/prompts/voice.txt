@@ -4,6 +4,7 @@
 # A line starting with [name] is sent only when it applies (the [name] itself is not sent):
 #   [voice] [text] [bill]  the kind of note       [caption]  a bill came with a caption
 #   [phone]    sent by a phone's payment popup, not typed
+#   [about]    what the phone knew about a voice note from Budgy's app: the payment it is about, what its form was filled with
 #   [linked]   the sender is linked to a person    [unlinked] they are not (whole household offered)
 #   [others]   the household's other accounts      [debtors]  people lent to / borrowed from before
 #   [tags]     tags in use                         [past]     how past entries were filed
@@ -22,6 +23,7 @@
 [phone]A phone's payment popup sent it: the payer, then labelled lines (or: person | amount | account or bank | paid to | what for). One spend, of that amount (Budgy reads its Tags and Share lines itself); days_ago from its date, if given. Use its Account as it is (Note also says what it was when Category is empty). Category (or "what for") decides category and note; when it is empty, go by "paid to", and unless recent entries show it, confidence below 0.5.
 [bill]Turn this {bill_type} of a bill or receipt into an entry for an Indian household's money tracker (rupees).
 [caption]Caption: "{text}"
+[about]The phone adds: "{text}". These were picked on its form: they fill in what is not said. Amount is the total it knows of; what is said wins if it clearly differs. Heard is only its rough guess: ignore it.
 Sent {sent}.
 [linked]From {name}. Their accounts: {own}.
 [others]Other accounts, only when named: {others}.

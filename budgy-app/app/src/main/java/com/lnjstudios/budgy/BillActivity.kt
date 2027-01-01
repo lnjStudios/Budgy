@@ -1,0 +1,137 @@
+package com.lnjstudios.budgy
+
+import android.Manifest
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
+import android.net.Uri
+import android.os.Bundle
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.io.File
+import java.io.IOException
+import kotlin.concurrent.thread
+
+/** A photo of a bill, or one from the gallery or a PDF, for the laptop to read. */
+class BillActivity : Screen() {
+    private lateinit var body: LinearLayout
+    private lateinit var foot: LinearLayout
+    private var said: TextView? = null
+    private var eye: Eye? = null
+    private var file: File? = null
+    private val notice get() = intent.getIntExtra(VoiceActivity.NOTICE, 0)
+    private val about get() = intent.getStringExtra(ABOUT).orEmpty()
+    private val alert get() = Notices.alert(this, notice).orEmpty()
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        foot = column().apply { setPadding(dp(20), 0, dp(20), dp(16)) }
+        page(foot).apply { addView(head("Scan a bill")); body = column(); addView(body) }
+        if (FormPage(this).whose() == null) { body.addView(text("Connect this phone to Budgy in Settings first.", 17f, R.color.dim).apply { setPadding(dp(4), dp(24), dp(4), 0) }); return }
+        point()
+        if (state == null && !eye!!.allowed()) requestPermissions(arrayOf(Manifest.permission.CAMERA), 1)
+    }
+
+    override fun onResume() { super.onResume(); eye?.start() }
+    override fun onPause() { eye?.stop(); super.onPause() }
+    override fun onDestroy() { if (isFinishing) file?.delete(); super.onDestroy() }
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) { if (eye?.allowed() == true) eye?.start() else said?.text = "Without the camera you can still choose a photo or a PDF." }
+
+    // ---------- the camera ----------
+
+    private fun point() {
+        file?.delete(); file = null
+        body.removeAllViews(); foot.removeAllViews()
+        val said = text("Fit the whole bill in, the total too. Nothing else is needed.", 16f, R.color.dim).apply { gravity = Gravity.CENTER; setPadding(0, dp(18), 0, 0) }.also { said = it }
+        val eye = Eye(this, still = true, trouble = { said.text = it }) { image ->
+            val jpeg = image.planes[0].buffer.let { b -> ByteArray(b.remaining()).also(b::get) }
+            runOnUiThread { eye?.stop(); eye = null; keep { picture { jpeg.inputStream() } } }
+        }.also { eye = it }
+        body.addView(FrameLayout(this).apply {
+            background = round(R.color.well, 22); clipToOutline = true
+            addView(eye.look, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }, LinearLayout.LayoutParams(MATCH_PARENT, eyeHeight()).apply { topMargin = dp(20) })
+        body.addView(said)
+        foot.addView(button("Take the photo") { if (!eye.shoot()) said.text = if (eye.allowed()) "The camera is not ready yet." else "Budgy may not use the camera. It can be allowed in App info > Permissions." else buzz() })
+        foot.addView(LinearLayout(this).apply {
+            clipChildren = false
+            fun add(name: String, tap: () -> Unit) = addView(button(name, main = false, tap = tap).apply { textSize = 16f }, LinearLayout.LayoutParams(0, dp(50), 1f).apply { topMargin = dp(14); if (childCount > 0) marginStart = dp(12) })
+            add("Gallery") { if (!pickPicture()) said.text = "This phone has no picture picker." }
+            add("PDF") { try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf"), 2) } catch (e: ActivityNotFoundException) { said.text = "This phone has no file picker." } }
+            add("Light") { if (eye.hasLight) eye.light(!eye.light) else said.text = "This camera has no light." }
+        })
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        val picked = data?.data?.takeIf { result == Activity.RESULT_OK } ?: return
+        eye?.stop(); eye = null
+        keep {
+            if (code == 2) File(cacheDir, "bill.pdf").also { to -> (contentResolver.openInputStream(picked) ?: throw IOException()).use { i -> to.outputStream().use(i::copyTo) } }
+            else picture { contentResolver.openInputStream(picked) ?: throw IOException() }
+        }
+    }
+
+    /** Upright, and no larger than a model needs to read small print. Not on the main thread. */
+    private fun picture(open: () -> java.io.InputStream): File {
+        val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { o -> open().use { BitmapFactory.decodeStream(it, null, o) } }
+        if (size.outWidth <= 0) throw IOException()
+        val turn = open().use { when (ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) { 6 -> 90f; 3 -> 180f; 8 -> 270f; else -> 0f } }
+        val most = maxOf(size.outWidth, size.outHeight)
+        val b = open().use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 1; while (most / (inSampleSize * 2) >= LARGEST) inSampleSize *= 2 }) } ?: throw IOException()
+        val scale = minOf(1f, LARGEST.toFloat() / maxOf(b.width, b.height))
+        val upright = Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postScale(scale, scale); postRotate(turn) }, true)
+        return File(cacheDir, "bill.jpg").also { to -> to.outputStream().use { upright.compress(Bitmap.CompressFormat.JPEG, 85, it) } }
+    }
+
+    private fun keep(make: () -> File) {
+        body.removeAllViews(); foot.removeAllViews()
+        body.addView(text("One moment…", 17f, R.color.dim).apply { setPadding(dp(4), dp(24), dp(4), 0) })
+        thread {
+            val made = try { make() } catch (e: IOException) { null } catch (e: SecurityException) { null }
+            val shown = made?.takeIf { it.extension == "jpg" }?.let { BitmapFactory.decodeFile(it.path, BitmapFactory.Options().apply { inSampleSize = 2 }) }
+            runOnUiThread { if (!isDestroyed) { file = made; if (made != null) check(made, shown) else { point(); eye?.start(); said?.text = "That file could not be opened." } } }
+        }
+    }
+
+    // ---------- before it goes ----------
+
+    private fun check(made: File, shown: Bitmap?) {
+        body.removeAllViews(); foot.removeAllViews()
+        val amount = amountBox(Notes.line(about, "Amount") ?: Alerts.amount(alert).orEmpty())
+        val words = box("Anything to add? Split with Asha…", Notes.line(about, "Note").orEmpty(), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
+        val wrong = text("", 15f, R.color.spend_text, 500).apply { visibility = View.GONE; setPadding(dp(4), dp(10), 0, 0) }
+        if (shown == null) body.addView(card(row("PDF", "${made.length() / 1024} KB"), top = 20))
+        else body.addView(ImageView(this).apply { setImageBitmap(shown); scaleType = ImageView.ScaleType.FIT_CENTER; background = round(R.color.well, 22); clipToOutline = true; contentDescription = "The bill" },
+            LinearLayout.LayoutParams(MATCH_PARENT, resources.displayMetrics.heightPixels * 2 / 5).apply { topMargin = dp(20) })
+        body.addView(heading("Total")); body.addView(amount)
+        body.addView(text("Can be left empty: the laptop reads the bill. Typed, today's figure is right at once.", 14f, R.color.dim).apply { setPadding(dp(4), dp(10), dp(4), dp(6)) })
+        body.addView(words); body.addView(wrong)
+        Notes.rest(about).takeIf { it.isNotEmpty() }?.let { more -> body.addView(text("With it: " + more.lines().joinToString(" · ") { it.substringAfter(": ") }, 15f, R.color.dim).apply { setPadding(dp(4), dp(12), dp(4), 0) }) }
+        foot.addView(pair(button("Again", main = false) { point(); eye?.start() }, button("Save") {
+            val typed = amount.text.toString()
+            val total = Notes.amount(typed)
+            if (typed.isNotBlank() && total == null) { wrong.text = "That is not an amount."; wrong.visibility = View.VISIBLE }
+            else try { Notes.save(this, made, Notes.BILL, if (made.extension == "pdf") "application/pdf" else "image/jpeg", total, words.text.toString().trim(), alert, Notes.rest(about)); file = null; saved(notice) }
+            catch (e: IOException) { wrong.text = e.message; wrong.visibility = View.VISIBLE }
+        }))
+    }
+
+    companion object {
+        private const val LARGEST = 2400
+        private const val ABOUT = "about"
+        /** `about`: what the form was already filled with. */
+        fun intent(context: Context, notice: Int = 0, about: String = "") = Intent(context, BillActivity::class.java).setData(Uri.parse("budgy:bill/$notice")).putExtra(VoiceActivity.NOTICE, notice).putExtra(ABOUT, about)
+    }
+}

@@ -151,7 +151,7 @@ alerts end in `-S` or `-T`).
 The page does the rest: reads the amount, shop and bank out of `alert`, offers the usual amount and
 account for each category, and Save posts to the group. "Add more" posts and clears the form for the
 next one (not after an alert: that is one payment). "Didn't spend" posts nothing, and neither does a
-form closed without Save.
+form closed without Save. (In Budgy's own app there is no "Didn't spend": press Back.)
 
 Without the sync, paste it by hand: **Prefs > Automation > Automate Phone**, Sync to phone, Copy HTML,
 then in the **Budgy form** scene's Web View choose HTML and paste. The scene editor may draw the page

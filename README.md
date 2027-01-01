@@ -50,6 +50,22 @@ No root needed. It gets [uv](https://docs.astral.sh/uv/) if you don't have it, i
 
 To remove it, run the same line ending in `| sh -s -- --uninstall`. Your data stays in `~/.local/share/budgy/`.
 
+### Install it (Windows)
+
+In PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/lnjStudios/Budgy/main/install.ps1 | iex
+```
+
+The same, without an administrator: **Budgy** and **Stop Budgy** in the Start menu, and it asks whether to start at sign-in. Your data is in `%LOCALAPPDATA%\budgy\`. Run it again to update. To remove it and keep your data:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/lnjStudios/Budgy/main/install.ps1))) -Uninstall
+```
+
+_Budgy is built and used on Linux. Windows is new and not tried out yet, so please open an issue if something breaks._
+
 ### Or clone it (the usual way)
 
 Needs git and [uv](https://docs.astral.sh/uv/).

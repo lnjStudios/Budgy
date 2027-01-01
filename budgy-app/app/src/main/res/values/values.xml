@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="app_name">Budgy</string>
+    <string name="add_spend">Add a spend</string>
+    <color name="brand">#0E8F80</color>
+    <!-- The web app's colours (budgy/static/app.css); the dark ones are in values-night. -->
+    <color name="card">#E9EDF2</color>
+    <color name="text">#1F2933</color>
+    <color name="dim">#4D5866</color>
+    <color name="accent">#0E8F80</color>
+    <color name="accent_text">#0A6D62</color>
+    <color name="on_accent">#FFFFFF</color>
+    <color name="background">#E9EDF2</color>
+    <color name="well">#D6DDE7</color>
+    <color name="shadow">#C5CDD9</color>
+    <color name="shine">#FFFFFF</color>
+    <color name="spend">#DF5D5E</color>
+    <color name="spend_text">#B23C3E</color>
+    <color name="press">#220E8F80</color>
+    <style name="Theme.Budgy" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:statusBarColor">@color/background</item>
+        <item name="android:navigationBarColor">@color/background</item>
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">true</item>
+    </style>
+    <style name="Theme.Budgy.Sheet" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.5</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.InputMethod</item>
+        <item name="android:windowSoftInputMode">adjustResize</item>
+    </style>
+</resources>

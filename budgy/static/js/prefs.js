@@ -1002,7 +1002,7 @@ function phoneCard(bot) {
         openInfo(`Sync ${p.name}'s phone`, code, status,
           el("div", { class: "sheet-extra inline" },
             el("button", { type: "button", class: "btn small", onclick: attempt(async () => {
-              await navigator.clipboard.writeText(s.url);
+              await navigator.clipboard.writeText(s.scan);   // what the QR says, so it carries the Tailscale address too
               toast("Update link copied");
             }) }, "Copy link"),
             el("button", { type: "button", class: "btn small", onclick: attempt(async () => {

@@ -19,16 +19,33 @@
   --raised: 5px 5px 12px var(--lo), -5px -5px 12px var(--hi);
   --inset: inset 4px 4px 9px var(--lo), inset -4px -4px 9px var(--hi);
 }
+:root[data-theme="light"] {   /* set by Budgy's own app; the values are app.css's */
+  color-scheme: light;
+  --bg: #e9edf2; --hi: #ffffff; --lo: #c5cdd9;
+  --text: #1f2933; --text-2: #4d5866; --text-3: #667181;
+  --accent: #0e8f80; --accent-text: #0a6d62; --on-accent: #ffffff; --bad: #b23c3e;
+}
 * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
 body { background: var(--bg); color: var(--text); font: 400 17px/1.35 Outfit, system-ui, sans-serif; }
 form, #done { max-width: 460px; min-height: 100dvh; margin: 0 auto; display: flex; flex-direction: column;
-  padding: max(40px, env(safe-area-inset-top)) 22px env(safe-area-inset-bottom); }
+  padding: max(40px, env(safe-area-inset-top)) 22px env(safe-area-inset-bottom); }   /* 40px: MacroDroid draws it under the status bar */
+.app form, .app #done { padding-top: 12px; }
 form { gap: 22px; }
 button, input, textarea { font: inherit; color: inherit; border: 0; outline: 0; background: var(--bg); }
 button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .brand { display: flex; align-items: center; gap: 12px; font-size: 19px; font-weight: 600; }
 .brand svg { width: 36px; height: 36px; border-radius: 11px; box-shadow: var(--raised); }
-.who { margin-left: auto; color: var(--text-3); font-size: 15px; font-weight: 400; }
+.brand svg { flex: none; }
+/* Budgy's own app only: today's figures (a tap opens them all) and its settings. */
+#figures { flex: 1; min-width: 0; display: flex; gap: 18px; text-align: left; }
+#figures span { min-width: 0; }
+#figures small { display: block; color: var(--text-3); font-size: 13px; font-weight: 400; white-space: nowrap; }
+#figures b { font-weight: 600; font-size: 18px; white-space: nowrap; }
+#left { color: var(--accent-text); }
+#left.over { color: var(--bad); }
+#prefs { margin-left: auto; flex: none; width: 44px; height: 44px; border-radius: 14px; box-shadow: var(--raised); color: var(--text-2); display: grid; place-items: center; }
+#prefs.look { color: var(--bad); }
+#prefs svg { width: 24px; height: 24px; border-radius: 0; box-shadow: none; }
 h1 { font-size: 23px; font-weight: 600; overflow-wrap: anywhere; }
 .amount { display: flex; align-items: center; justify-content: center; gap: 6px; border-radius: 24px;
   padding: 14px; box-shadow: var(--inset); font-size: 44px; font-weight: 600; }
@@ -57,6 +74,11 @@ input::placeholder { color: var(--text-3); }
 .chips input:focus-visible { outline: 0; }
 .chips input { flex: 1; min-width: 110px; min-height: 34px; background: none; padding: 0 4px; }
 .chip { min-height: 34px; padding: 0 12px; border-radius: 999px; box-shadow: var(--raised); color: var(--accent-text); font-size: 15px; font-weight: 500; }
+.beside { display: flex; align-items: flex-start; gap: 12px; }
+.beside .chips { flex: 1; min-width: 0; width: auto; }
+#snap { flex: 0 0 30%; min-height: 50px; border-radius: 16px; box-shadow: var(--raised); color: var(--accent-text); font-weight: 500;
+  display: flex; align-items: center; justify-content: center; gap: 8px; }
+#snap svg, #talk svg { flex: none; width: 22px; height: 22px; }
 .hints { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .hints:empty { display: none; }
 .hints button { min-height: 36px; padding: 0 14px; border-radius: 999px; box-shadow: var(--raised); color: var(--text-2); font-size: 15px; }
@@ -72,17 +94,33 @@ textarea.box { flex: 1; padding: 13px 16px; resize: none; }
 #error { color: var(--bad); text-align: center; font-size: 15px; }
 #error:empty { display: none; }
 .end button { min-height: 56px; border-radius: 999px; font-weight: 600; font-size: 18px; box-shadow: var(--raised); }
-#save { background: var(--accent); color: var(--on-accent); }
-.saves { display: flex; flex-direction: row-reverse; gap: 14px; }   /* Save on the right, yet first: the Enter key presses it */
-.saves button { flex: 1; }
-#more { color: var(--accent-text); }
-.saves button:disabled { opacity: .55; }
+#save { order: 1; background: var(--accent); color: var(--on-accent); }   /* under the others, yet first: the Enter key presses it */
+#skip { order: 2; }
+.others { display: flex; gap: 14px; }
+.others:not(:has(button:not(.gone))) { display: none; }
+.end .others button { flex: 1; font-size: 16px; color: var(--accent-text); }
+.typing .others { display: none; }   /* the keyboard is up: leave the room to what is typed in */
+.end button:disabled { opacity: .55; }
+#talk { --loud: 0; display: flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap;
+  touch-action: none; user-select: none; -webkit-user-select: none; }
+#talk.hearing { background: var(--accent); color: var(--on-accent); transition: box-shadow .12s;
+  box-shadow: 0 0 0 calc(3px + 11px * var(--loud)) color-mix(in srgb, var(--accent) 35%, transparent); }
+/* A screen too short for all of it: closer together before smaller. */
+.tight form { gap: 15px; }
+.tight .label { margin-bottom: 7px; }
+.tight .picks { gap: 10px; }
+.tight .picks button { min-height: 42px; padding: 0 13px; }
+.tight .seg button { min-height: 38px; }
+.tight .amount { padding: 7px; font-size: 38px; }
+.tight #default { margin-top: -8px; }
+.tight .end { gap: 10px; padding: 4px 22px 12px; }
+.tight .end button { min-height: 50px; }
 #default { margin-top: -12px; text-align: center; color: var(--text-3); font-size: 15px; }
 #default:empty { display: none; }
 #default b { color: var(--accent-text); font-weight: 600; }
 #sent { margin-top: 4px; color: var(--accent-text); font-size: 15px; }
 #sent:empty { display: none; }
-#skip { min-height: 48px; font-size: 16px; font-weight: 500; color: var(--text-2); }
+.end #skip { min-height: 48px; font-size: 16px; font-weight: 500; color: var(--text-2); }
 dialog { margin: auto; width: min(340px, calc(100vw - 44px)); padding: 24px; border: 0; border-radius: 24px; background: var(--bg);
   color: var(--text); text-align: center; }
 dialog::backdrop { background: rgb(0 0 0 / .6); }
@@ -104,14 +142,17 @@ dialog button { min-height: 50px; border-radius: 999px; font-weight: 600; box-sh
 
 <noscript><p class="off">This view does not run the form. Press the eye (preview), or open the scene from a macro.</p></noscript>
 <form id="form" autocomplete="off">
-  <div class="brand"><!--LOGO-->Budgy<span class="who" id="who"></span></div>
+  <div class="brand"><!--LOGO--><span id="brand">Budgy</span>
+    <button type="button" class="gone" id="figures" aria-label="Today and this month"><span><small>Spent today</small><b id="spent"></b></span><span id="safe"><small id="safe-name"></small><b id="left"></b></span></button>
+    <button type="button" class="gone" id="prefs" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 9.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM9 19.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z"/></svg></button></div>
   <div><h1 id="title"></h1><p id="sent" role="status"></p></div>
   <label class="amount"><span>₹</span><input id="amount" inputmode="decimal" placeholder="0" aria-label="Amount in rupees"></label>
   <p id="default" role="status"></p>
   <div><span class="label">What was it for?</span><div class="picks" id="kinds"></div></div>
   <div id="which"><span class="label">Which one?</span><div class="picks" id="usual"></div></div>
   <label class="grow"><span class="label">Description</span><textarea class="box" id="note" rows="1" maxlength="120" placeholder="Describe the spend"></textarea></label>
-  <div><div class="box chips" id="tagbox"><span id="tagged"></span><input id="tag" maxlength="30" enterkeyhint="done" placeholder="Add tags" aria-label="Add tags"></div>
+  <div><div class="beside"><div class="box chips" id="tagbox"><span id="tagged"></span><input id="tag" maxlength="30" enterkeyhint="done" placeholder="Add tags" aria-label="Add tags"></div>
+      <button type="button" class="gone" id="snap" aria-label="Scan the bill: nothing else is needed"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M8.500 9h7M8.500 12h7M8.500 15h4"/></svg>Bill</button></div>
     <div class="hints" id="taghints"></div></div>
   <div><div class="seg" id="shares" role="group" aria-label="Shared with someone?"></div>
     <div class="seg ways gone" id="ways"></div>
@@ -119,7 +160,8 @@ dialog button { min-height: 50px; border-radius: 999px; font-weight: 600; box-sh
       <input class="box part" id="part" inputmode="decimal" aria-label="Their part in rupees"></div>
     <div class="hints" id="names"></div></div>
   <div><span class="label">Paid from</span><div class="seg" id="accounts"></div></div>
-  <div class="end"><p id="error" role="alert"></p><div class="saves"><button id="save">Save</button><button id="more">Add more</button></div>
+  <div class="end"><p id="error" role="alert"></p><button id="save">Save</button>
+    <div class="others"><button id="more">Add more</button><button type="button" class="gone" id="talk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.500 11a6.500 6.500 0 0 0 13 0M12 17.500V21"/></svg><span id="talk-says">Hold to speak</span></button></div>
     <button type="button" id="skip"></button></div>
 </form>
 
@@ -142,6 +184,9 @@ const given = (id) => { const v = $("v-" + id).value.trim(); return v.startsWith
 // The bot's token, pasted into the page itself (the bot-token line at the top): no variable needed.
 const token = document.querySelector('meta[name="bot-token"]').content.trim();
 const tokenOk = /^\d+:[\w-]{30,}$/.test(token);
+// Budgy's own Android app (the budgy-app repo) shows this page too: it keeps the entry and sends it itself.
+const app = window.BudgyApp;
+
 
 // ---------- the bank's alert: amount, shop and account ----------
 const alertText = given("alert");
@@ -303,8 +348,7 @@ function draw() {
   sayDefault();
   fit();
 }
-$("who").textContent = BUDGY.name;
-$("title").textContent = shop ? "Paid to " + shop : paid ? "What was this?" : "Spent anything?";
+$("title").textContent = shop ? "Paid to " + shop : paid ? "What was this?" : "Spent anything, " + BUDGY.name.split(" ").at(0) + "?";
 $("skip").textContent = paid ? "Not a spend" : "Didn't spend";
 $("amount").value = paid;
 $("more").classList.toggle("gone", Boolean(alertText));   // an alert is one payment
@@ -315,15 +359,92 @@ $("note").onkeydown = (e) => {   // one line, as the box was: Enter saves
 };
 draw();
 
+// ---------- what Budgy's own app adds: today's figures, its settings, the bill and the voice note ----------
+// Whatever is filled in already goes along with a bill or a voice note; nothing has to be.
+const line = (id) => $(id).value.replace(/\s+/g, " ").trim();
+const theirPart = () => $("part").value.replace(/[,\s₹]/g, "") || half();
+const shareLine = () => {
+  const who = line("person"), back = picked.ways !== "New";
+  return who && {
+    Split: "split with " + who + (theirPart() ? ", their part " + theirPart() : ""),
+    Lent: back ? who + " paid me back" : "lent to " + who,
+    Borrowed: back ? "paid " + who + " back" : "borrowed from " + who,
+  }[ picked.shares ];
+};
+function soFar() {
+  addTag($("tag").value);
+  $("tag").value = "";
+  drawTags();
+  return [typed() && "Amount: " + typed(), picked.kinds && "Category: " + picked.kinds, ownAccount && "Account: " + picked.accounts,
+    line("note") && "Note: " + line("note"), tags.length && "Tags: " + tags.join(", "), shareLine() && "Share: " + shareLine()].filter(Boolean).join("\n");
+}
+function drawFigures() {
+  const f = JSON.parse(app.figures());
+  $("spent").textContent = f.spent;
+  $("safe").classList.toggle("gone", !f.left);   // the laptop has never said what a day may take
+  $("safe-name").textContent = f.over ? "Over today" : "Safe to spend";
+  $("left").textContent = f.left || "";
+  $("left").classList.toggle("over", f.over);
+  $("prefs").classList.toggle("look", f.look);   // something in there needs doing
+}
+if (app) {
+  document.documentElement.classList.add("app");
+  $("skip").classList.add("gone");   // Back leaves, and the notification has its own way to say no
+}
+if (app && app.talk) {
+  for (const id of ["figures", "prefs", "snap", "talk"]) $(id).classList.remove("gone");
+  $("brand").classList.add("gone");
+  $("figures").onclick = () => app.open("today");
+  $("prefs").onclick = () => app.open("settings");
+  $("snap").onclick = () => app.note("bill", soFar());
+  drawFigures();
+  window.budgyFigures = drawFigures;   // the app calls these two
+  window.budgyEmpty = () => !soFar();
+  // Held down it records; let go, and the app says what it heard. loud(): 0 to 100, under 0 when it is not recording.
+  const talk = $("talk");
+  let from = 0, timer = 0, title = "";
+  const end = () => {
+    if (!timer) return;
+    clearInterval(timer);
+    timer = 0;
+    talk.classList.remove("hearing");
+    $("talk-says").textContent = "Hold to speak";
+    $("title").textContent = title;
+    app.talk(false, soFar());
+  };
+  talk.onpointerdown = (e) => {
+    e.preventDefault();
+    if (timer) return;
+    talk.setPointerCapture(e.pointerId);
+    if (document.activeElement) document.activeElement.blur();
+    title = $("title").textContent;
+    from = Date.now();
+    app.talk(true, "");
+    timer = setInterval(() => {
+      const loud = app.loud(), seconds = Math.floor((Date.now() - from) / 1000);
+      if (loud < 0) { if (Date.now() - from > 700) end(); return; }
+      talk.classList.add("hearing");
+      talk.style.setProperty("--loud", loud / 100);
+      $("talk-says").textContent = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+      $("title").textContent = "Listening… let go when done";
+    }, 100);
+  };
+  talk.onpointerup = talk.onpointercancel = end;
+  talk.oncontextmenu = (e) => e.preventDefault();
+}
+
 // ---------- fitting the screen ----------
-// Zoomed so the whole form fills the screen without scrolling: bigger on a big screen, smaller on a
-// small one, but never under LEAST (text would get too small) nor laid out narrower than SMALLEST.
-// Past that it stays readable and scrolls. Room left over goes to the description box.
+// Zoomed so the whole form fills the screen without scrolling: bigger on a big screen; on a small one
+// closer together first, then smaller, but never under LEAST (text would get too small) nor laid out
+// narrower than SMALLEST. Past that it stays readable and scrolls. Room left over goes to the description box.
 const SMALLEST = 360, LEAST = 0.8;
-let fittedWidth = 0;
+let fittedWidth = 0, fittedHeight = 0;
 function fitPage(again) {
-  if (!again && innerWidth === fittedWidth) return;   // the keyboard changes only the height: leave it be
+  const typing = !again && innerWidth === fittedWidth;   // the keyboard changes only the height: leave the size be
+  document.documentElement.classList.toggle("typing", typing && innerHeight < fittedHeight * 0.8);
+  if (typing) { if (document.activeElement) document.activeElement.scrollIntoView({ block: "center" }); return; }   // not behind Save
   fittedWidth = innerWidth;
+  fittedHeight = innerHeight;
   const form = $("form"), body = document.body;
   // Measured as tall as it gets: the category with the most usual items picked, its first one taken.
   const keep = { ...picked };
@@ -331,12 +452,17 @@ function fitPage(again) {
   Object.assign(picked, { kinds: most, usual: usualFor(most)[0] || null });
   draw();
   form.style.minHeight = "0";
-  let zoom = 1;
-  for (let i = 0; i < 5; i++) {   // the width follows the zoom and the height the width: settle in a few steps
-    body.style.zoom = zoom;
-    const next = Math.max(LEAST, Math.min(innerWidth / SMALLEST, innerHeight / (form.offsetHeight + 24)));   // unzoomed height; 24: an error line
-    if (Math.abs(next - zoom) < 0.005) break;
-    zoom = next;
+  let zoom;
+  for (const tight of [false, true]) {
+    document.documentElement.classList.toggle("tight", tight);
+    zoom = 1;
+    for (let i = 0; i < 5; i++) {   // the width follows the zoom and the height the width: settle in a few steps
+      body.style.zoom = zoom;
+      const next = Math.max(LEAST, Math.min(innerWidth / SMALLEST, innerHeight / (form.offsetHeight + 8)));   // unzoomed height
+      if (Math.abs(next - zoom) < 0.005) break;
+      zoom = next;
+    }
+    if (zoom >= Math.min(1, innerWidth / SMALLEST) - 0.005) break;
   }
   body.style.zoom = zoom;
   Object.assign(picked, keep);
@@ -358,6 +484,7 @@ function finish(result, detail, wait) {
   $("done").classList.remove("gone");
   const stuck = (why) => { $("back").textContent = why + " Press Back or Home to leave."; };
   setTimeout(() => {
+    if (app) { app.close(); return; }
     fetch(CLOSE, { mode: "no-cors" }).catch(() => stuck("MacroDroid did not answer at " + CLOSE + "."));
     setTimeout(() => { if (!$("back").textContent) stuck("MacroDroid did not close the form."); }, 4000);
   }, wait);
@@ -381,24 +508,29 @@ function another(detail) {
   draw();
   scrollTo(0, 0);
 }
+async function post(text) {
+  const r = await fetch("https://api.telegram.org/bot" + token + "/sendMessage", {
+    method: "POST", signal: AbortSignal.timeout(15000),
+    body: new URLSearchParams([["chat_id", BUDGY.chat], ["text", text]]),
+  });
+  if (!r.ok) throw new Error(r.status === 401 || r.status === 404 ? "Telegram refused the token." : "Telegram refused it (" + r.status + ").");
+}
 const busy = (on) => { $("save").disabled = $("more").disabled = on; $("save").textContent = on ? "Saving…" : "Save"; };
 
 $("form").onsubmit = async (e) => {
   e.preventDefault();
   const more = e.submitter === $("more");
-  const line = (id) => $(id).value.replace(/\s+/g, " ").trim();
   const amount = typed() || usualAmount(), note = line("note") || (usualFor(picked.kinds).length > 1 ? picked.usual.label : "");
   addTag($("tag").value);
   $("tag").value = "";
-  const share = picked.shares, back = picked.ways !== "New", who = line("person");
-  const part = $("part").value.replace(/[,\s₹]/g, "") || half();
+  const share = picked.shares, part = theirPart(), shared = shareLine();
   const money = (text) => /^\d+(\.\d{1,2})?$/.test(text) && Number(text) > 0;
   // Only your own spending needs a category: money lent, borrowed or settled is the person's.
   const spent = share === "Mine" || share === "Split";
   const problem = !money(amount) ? "Enter the amount."
-    : share !== "Mine" && !who ? "Say who it was shared with."
+    : share !== "Mine" && !shared ? "Say who it was shared with."
     : share === "Split" && !(money(part) && Number(part) < Number(amount)) ? "Their part must be less than the amount."
-    : spent && !picked.kinds && !note ? "Pick what it was for, or describe it." : !tokenOk ? "Put the bot's token in the page: the bot-token line at the top." : "";
+    : spent && !picked.kinds && !note ? "Pick what it was for, or describe it." : !app && !tokenOk ? "Put the bot's token in the page: the bot-token line at the top." : "";
   $("error").textContent = problem;
   if (problem) return;
   const now = new Date(), two = (n) => String(n).padStart(2, "0");
@@ -408,24 +540,17 @@ $("form").onsubmit = async (e) => {
     "Category: " + picked.kinds, "Amount: " + amount, "Account: " + picked.accounts,
     shop && "Paid to: " + shop, note && "Note: " + note, tags.length && "Tags: " + tags.join(", "),
   ];
-  const shared = {
-    Split: "split with " + who + ", their part " + part,
-    Lent: back ? who + " paid me back" : "lent to " + who,
-    Borrowed: back ? "paid " + who + " back" : "borrowed from " + who,
-  }[ share ];
   if (shared) lines.push("Share: " + shared);
+  const text = lines.filter(Boolean).join("\n");
+  const detail = ["₹" + amount, picked.kinds || note, shared, picked.accounts].filter(Boolean).join(" · ");
   busy(true);
   try {
-    const r = await fetch("https://api.telegram.org/bot" + token + "/sendMessage", {
-      method: "POST", signal: AbortSignal.timeout(15000),
-      body: new URLSearchParams([["chat_id", BUDGY.chat], ["text", lines.filter(Boolean).join("\n")]]),
-    });
-    if (!r.ok) throw new Error(r.status === 401 || r.status === 404 ? "Telegram refused the token." : "Telegram refused it (" + r.status + ").");
-    const detail = ["₹" + amount, picked.kinds || note, shared, picked.accounts].filter(Boolean).join(" · ");
+    if (app) { if (!app.save(text, detail, BUDGY.chat)) throw new Error("The phone could not save it. Try again."); }
+    else await post(text);
     if (more) another(detail);
     else finish("Saved", detail, 900);
   } catch (err) {
-    $("error").textContent = err.message.startsWith("Telegram") ? err.message : "Not sent. Check the internet and try again.";
+    $("error").textContent = /^(Telegram|The phone)/.test(err.message) ? err.message : "Not sent. Check the internet and try again.";
   }
   busy(false);
 };

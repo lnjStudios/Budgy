@@ -11,14 +11,14 @@ pages, each person's behind a secret link (`link`, kept with the secrets). The p
 macro fetches it into a MacroDroid variable, and the scene holds SCENE_LOADER, pasted once, which
 shows whatever was fetched last. The app itself stays on 127.0.0.1.
 
-Pushing: Budgy calls the phone's own MacroDroid HTTP server (`PUSH`), which runs the same Budgy
-update macro the QR runs. It carries no link: the macro fetches with the one it saved from its own
+Pushing: Budgy calls the phone (`PUSH`): its own app, which listens on APP_PORT, else MacroDroid's HTTP
+server, which runs the same Budgy update macro the QR runs. It carries no link: the phone fetches with the one it saved from its own
 QR, so a push that reaches the wrong phone (two phones whose addresses the router swapped) only
 refreshes that phone's own form. Where the phone is: a name or address typed in Prefs (`set_address`: one the router
 or Tailscale resolves), else the address it last fetched its form from (`pulled` notes it), so a
 phone whose address the router changes is found again after its next fetch. `push` gives the phone PUSH_TIMEOUT to answer and
-PULL_WAIT for its macro to fetch, then gives up. The server pushes once as it starts, only to phones
-whose form changed since the last one they picked up (`push_changed`); Prefs has Send to phone.
+PULL_WAIT to fetch, then gives up. The server pushes once as it starts to phones whose form changed since
+the last one they picked up (`push_changed`), and tells Budgy's app on the others to take fresh figures; Prefs has Sync to phone.
 
 Set up MacroDroid: the owner's own MacroDroid export, kept as data/<db>-content/Budgy.mdr, handed out
 (the scene loader in it refreshed) as a download here or, by its own secret link on that port, to a
@@ -36,11 +36,11 @@ import socket
 import textwrap
 import threading
 import urllib.request
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
-from . import connections, db, ledger, telegram, usual
+from . import connections, db, income, ledger, reminders, telegram, usual
 from .db import ValidationError
 
 TEMPLATE = Path(__file__).with_name("phone_form.html")
@@ -195,11 +195,16 @@ def link(conn, person_id):
     return {"url": f"http://{lan_address()}:{LINK_PORT}/phone/{_key(person_id)}"}
 
 
+def _whose(key):
+    """The person whose link carries this key, or None."""
+    keys = connections.get(LINKS, "keys") or {}
+    return next((int(p) for p, k in keys.items() if hmac.compare_digest(k, key)), None)
+
+
 def pulled(conn, key, seen=None):
     """What the update link sends: MARK and the copied page as base64. None for a key nobody has.
     `seen`: the address the phone asked from, kept as where to reach it next time."""
-    keys = connections.get(LINKS, "keys") or {}
-    person = next((int(p) for p, k in keys.items() if hmac.compare_digest(k, key)), None)
+    person = _whose(key)
     if person is None:
         return None
     page = form(conn, person, copy=True)["html"]
@@ -209,14 +214,92 @@ def pulled(conn, key, seen=None):
     return MARK + base64.b64encode(page.encode()).decode()
 
 
+# ---------- today's figures, for Budgy's own app (budgy-app/) ----------
+
+def tailscale_address():
+    """This computer's own Tailscale address, or None (nothing is sent)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("100.100.100.100", 1))
+            address = s.getsockname()[0]
+    except OSError:
+        return None
+    return address if ipaddress.ip_address(address) in TAILSCALE else None
+
+
+def glance(conn, key, seen=None, today=None):
+    """What the app's home shows, for the person whose link this is: free to spend, the month, the latest
+    entries, reminders. None for a key nobody has. It goes over plain HTTP, so a phone asking from the
+    Wi-Fi is told only the day's limit and the Tailscale address to ask the rest at, unless this computer has none.
+    `form`: the hash of their form as it is now, so the app fetches it only when it changed."""
+    person = _whose(key)
+    if person is None:
+        return None
+    if seen and _home(seen) and _meta(conn, f"phone.seen.{person}") != seen:
+        _meta(conn, f"phone.seen.{person}", seen)     # where to push to next time
+    at = tailscale_address()
+    today = today or db.today()
+    p = income.plan(conn, today.year, today.month, who=person, today=today)
+    try:
+        page = _digest(form(conn, person, copy=True)["html"])
+    except ValidationError:
+        page = None      # no account or group yet: no form
+    if at and not (seen and ipaddress.ip_address(seen) in TAILSCALE):
+        return {"tailscale": f"{at}:{LINK_PORT}", "day": today.isoformat(), "form": page,
+                "limit_paise": p["today_paise"] if p["baseline_paise"] else None}
+    m = ledger.month_summary(conn, today.year, today.month, today=today, who=person)
+    ahead = db.remind_ahead(conn)
+    soon = []
+    for r in reminders.listing(conn, person, today):
+        day = date.fromisoformat(r["due_day"] if r["due"] else r["next_day"])
+        kind = next(k for k in ("commitment_id", "income_id", "id") if r.get(k))
+        soon.append({"key": f"{kind}:{r[kind]}:{day}", "title": r["title"], "amount_paise": r.get("amount_paise"), "day": day.isoformat(),
+                     # When it starts to show: an income is never asked for early.
+                     "from": (day if kind == "income_id" else day - timedelta(days=ahead)).isoformat()})
+    return {
+        "person": next(q["name"] for q in db.people(conn) if q["id"] == person), "day": today.isoformat(), "form": page,
+        # None: no income in Plan, so no daily figure.
+        "plan": {k: p[k] for k in ("left_paise", "free_paise", "spent_today_paise", "days_left")} if p["baseline_paise"] else None,
+        "spent_today_paise": p["spent_today_paise"],
+        "everyday_paise": m["total_paise"] - m["fixed_paise"], "fixed_paise": m["fixed_paise"],
+        "entries": [{"day": t["day"], "kind": t["kind"], "name": t["note"] or t["person"] or t["category"] or "", "category": t["category"],
+                     "account": t["account"], "amount_paise": t["amount_paise"]}
+                    for t in m["transactions"] if t["status"] == "confirmed"][:30],
+        "reminders": soon,
+        "notes": _notes(conn, person, today),
+    }
+
+
+def _notes(conn, person_id, today):
+    """What became of each message this person's phone sent since last month: the app adds what it sent
+    but Budgy has not counted yet. Told by a hash of the text: [hash, waiting | counted | dropped]. One read
+    and waiting for you also says what it comes to, [..., spent, left] in paise as `Figures.effect` has them:
+    the phone may only have guessed what a voice note or a bill says."""
+    y, m = ledger.prev_month(today.year, today.month)
+    out = []
+    for r in conn.execute("""SELECT text, status, proposals FROM inbox WHERE sender_key = ? AND kind = 'note'
+                             AND text IS NOT NULL AND sent_at >= ? ORDER BY message_id""", (f"person:{person_id}", f"{y:04d}-{m:02d}-01")):
+        found = json.loads(r["proposals"] or "[]")
+        counted = any(p["state"] == "approved" for p in found)
+        note = [hashlib.sha256(r["text"].encode()).hexdigest()[:16],
+                "counted" if counted else "dropped" if r["status"] == "done" else "waiting"]
+        known = [p for p in found if p["state"] == "open" and p["amount"]]
+        if note[1] == "waiting" and known:
+            total = lambda *kinds: sum(round(p["amount"] * 100) for p in known if p["kind"] in kinds)
+            note += [total("expense"), total("repaid") - total("expense", "lent")]
+        out.append(note)
+    return out
+
+
 # ---------- pushing to the phone ----------
 
-PUSH = "http://%s/budgy-update"   # MacroDroid's HTTP Server Request trigger, identifier budgy-update
+PUSH = "http://%s/budgy-update"   # Budgy's app answers it, and MacroDroid's HTTP Server Request trigger of that name
+APP_PORT = 8768                   # Budgy's own app (budgy-app/, Bell.kt)
 PHONE_PORT = 8080                 # MacroDroid's own default
 PUSH_TIMEOUT = 5                  # seconds for the phone to answer at all
-PULL_WAIT = 30                    # then for its macro to fetch the form
+PULL_WAIT = 30                    # then for it to fetch the form
 SCAN_WAIT = 90                    # Sync to phone's sheet: long enough to scan its QR instead
-# What may be typed: an address or a name (pixel-7.lan, a Tailscale name), a port after it if not 8080.
+# What may be typed: an address or a name (pixel-7.lan, a Tailscale name), a port after it if MacroDroid's is not 8080.
 ADDRESS = re.compile(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(:\d{2,5})?")
 TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
 
@@ -281,14 +364,26 @@ def phones(conn):
 
 
 def _reach(target):
-    """host:port for a typed name or address, or a seen one, if it is at home; else None."""
+    """Where to call a typed name or address, or a seen one, if it is at home: Budgy's app, then MacroDroid."""
     host, _, port = target.partition(":")
     try:
         ips = {a[4][0] for a in socket.getaddrinfo(host, None, socket.AF_INET)}
     except OSError:
-        return None
+        return []
     ip = next((i for i in sorted(ips) if _home(i)), None)
-    return ip and f"{ip}:{port or PHONE_PORT}"
+    return [f"{ip}:{APP_PORT}", f"{ip}:{port or PHONE_PORT}"] if ip else []
+
+
+def _ring(p, call):
+    """Whether the phone answered at any of its addresses."""
+    for target in dict.fromkeys(t for t in (p.get("address"), p.get("seen")) if t):
+        for host in _reach(target):
+            try:
+                call(PUSH % host, PUSH_TIMEOUT)
+                return True
+            except OSError:
+                continue
+    return False
 
 
 def _call(url, timeout):
@@ -301,39 +396,29 @@ def push(conn, person_id, fetch=None, wait=PULL_WAIT, scan=False):
     last fetched from. {ok, said}: ok once the phone fetched it. `scan`: Sync to phone's sheet, whose
     QR may be scanned instead, so a phone not seen yet or not answering is waited for all the same."""
     p = phones(conn).get(person_id) or {}
-    targets = list(dict.fromkeys(t for t in (p.get("address"), p.get("seen")) if t))
-    if not targets and not scan:
+    known = p.get("address") or p.get("seen")
+    if not known and not scan:
         raise ValidationError("Budgy has not seen this phone yet: scan Sync to phone on it once, or type its name or address.")
     details(conn, person_id)              # the form can be made at all
     fetched = _event(person_id)
     fetched.clear()
-    answered = False
-    for target in targets:
-        host = _reach(target)
-        if not host:
-            continue
-        try:
-            (fetch or _call)(PUSH % host, PUSH_TIMEOUT)
-        except OSError:
-            continue
-        answered = True
-        break
+    answered = _ring(p, fetch or _call)
     if not answered and not scan:
-        ok, said = False, "The phone did not answer: is it on this Wi-Fi (or Tailscale) with MacroDroid running?"
+        ok, said = False, "The phone did not answer: is it on this Wi-Fi (or Tailscale), with Budgy's app or MacroDroid on it?"
     elif not answered:
         ok = fetched.wait(wait)
-        said = "Phone form updated" if ok else ("Not scanned, and the phone did not answer: is it on this Wi-Fi with MacroDroid running?"
-                                               if targets else "Not scanned yet.")
+        said = "Phone form updated" if ok else ("Not scanned, and the phone did not answer: is it on this Wi-Fi?"
+                                               if known else "Not scanned yet.")
     else:
         ok = fetched.wait(wait)
-        said = "Phone form updated" if ok else ("The phone answered but did not fetch its form: check its Budgy update "
-                                               "macro, or scan Sync to phone once more.")
+        said = "Phone form updated" if ok else ("The phone answered but did not fetch its form: scan Sync to phone once more.")
     _meta(conn, f"phone.pushed.{person_id}", json.dumps({"at": datetime.now().isoformat(timespec="minutes"), "ok": ok, "said": said}))
     return {"ok": ok, "said": said}
 
 
 def push_changed(conn, fetch=None, wait=PULL_WAIT):
-    """Push to every phone Budgy can reach whose form differs from the one it last fetched. {person id: result}."""
+    """Push to every phone Budgy can reach whose form differs from the one it last fetched. {person id: result}.
+    The others are only rung, whether they answer or not: Budgy's app then takes today's figures."""
     out = {}
     for person_id, p in phones(conn).items():
         if not (p["address"] or p["seen"]):
@@ -344,13 +429,17 @@ def push_changed(conn, fetch=None, wait=PULL_WAIT):
             continue
         if _meta(conn, f"phone.has.{person_id}") != _digest(page):
             out[person_id] = push(conn, person_id, fetch=fetch, wait=wait)
+        else:
+            _ring(p, fetch or _call)
     return out
 
 
 def sync(conn, person_id):
-    """The QR Prefs shows for a phone to scan: the update link, carried to the Budgy update macro."""
+    """The QR Prefs shows for a phone to scan: the update link, carried to the Budgy update macro. Budgy's own app
+    scans the same one, and takes this computer's Tailscale address too, to connect from anywhere."""
     url = link(conn, person_id)["url"]
-    scan = SYNC + quote(url, safe="")
+    at = tailscale_address()
+    scan = SYNC + quote(url, safe="") + (f"&away={at}:{LINK_PORT}" if at else "")
     return {"url": url, "scan": scan, "safe": SAFE_LINK % LINK_PORT,
             "svg": _qr(scan)}
 

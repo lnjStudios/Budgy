@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <color name="card">#2A2F39</color>
+    <color name="text">#EEF1F5</color>
+    <color name="dim">#A4AFBC</color>
+    <color name="accent">#35C3B0</color>
+    <color name="accent_text">#5FD8C7</color>
+    <color name="on_accent">#06221F</color>
+    <color name="background">#22262E</color>
+    <color name="well">#191C22</color>
+    <color name="shadow">#16191E</color>
+    <color name="shine">#2D323C</color>
+    <color name="spend">#F07F7F</color>
+    <color name="spend_text">#F59A9A</color>
+    <color name="press">#335FD8C7</color>
+    <style name="Theme.Budgy" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:statusBarColor">@color/background</item>
+        <item name="android:navigationBarColor">@color/background</item>
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
+    </style>
+    <style name="Theme.Budgy.Sheet" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.5</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.InputMethod</item>
+        <item name="android:windowSoftInputMode">adjustResize</item>
+    </style>
+</resources>
