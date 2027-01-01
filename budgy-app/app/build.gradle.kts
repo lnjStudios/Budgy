@@ -14,8 +14,8 @@ android {
         applicationId = "com.lnjstudios.budgy"   // registered with Google: never change it
         minSdk = 26
         targetSdk = 36
-        versionCode = providers.gradleProperty("code").getOrElse("14").toInt()   // -Pcode only to test updating
-        versionName = "0.13"
+        versionCode = providers.gradleProperty("code").getOrElse("15").toInt()   // -Pcode only to test updating
+        versionName = "0.14"
         // Tests send to a stand-in: -PtelegramApi=http://10.0.2.2:18999
         buildConfigField("String", "TELEGRAM", "\"${providers.gradleProperty("telegramApi").getOrElse("https://api.telegram.org")}\"")
     }

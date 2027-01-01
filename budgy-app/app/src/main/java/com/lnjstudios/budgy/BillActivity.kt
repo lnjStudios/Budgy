@@ -67,17 +67,12 @@ class BillActivity : Screen() {
             addView(over(R.drawable.ic_light, "Flash") { b -> if (eye.hasLight) { eye.light(!eye.light); b.isSelected = eye.light; b.background = round(if (eye.light) R.color.brand else R.color.over, 24) } else said.text = "This camera has no flash." }, corner(Gravity.END))
         }, LinearLayout.LayoutParams(MATCH_PARENT, eyeHeight()).apply { topMargin = dp(20) })
         body.addView(said)
+        foot.addView(button("Capture") { if (!eye.shoot()) said.text = if (eye.allowed()) "The camera is starting…" else "Camera not allowed. Allow it in App info > Permissions." else buzz() })
         foot.addView(LinearLayout(this).apply {
-            clipChildren = false; gravity = Gravity.CENTER
-            fun add(image: Int, says: String, tap: () -> Unit) = addView(icon(image, says, tap), LinearLayout.LayoutParams(dp(56), dp(56)))
-            add(R.drawable.ic_image, "Choose from gallery") { if (!pickPicture()) said.text = "No gallery app found." }
-            // The shutter, as every camera has it.
-            addView(FrameLayout(context).apply {
-                background = raised(38); contentDescription = "Take photo"
-                addView(View(context).apply { background = round(R.color.accent, 29) }, FrameLayout.LayoutParams(dp(58), dp(58), Gravity.CENTER))
-                press(38) { if (!eye.shoot()) said.text = if (eye.allowed()) "The camera is starting…" else "Camera not allowed. Allow it in App info > Permissions." else buzz() }
-            }, LinearLayout.LayoutParams(dp(76), dp(76)).apply { marginStart = dp(40); marginEnd = dp(40); topMargin = dp(8); bottomMargin = dp(8) })
-            add(R.drawable.ic_file, "Choose a PDF") { try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf"), 2) } catch (e: ActivityNotFoundException) { said.text = "No file picker found." } }
+            clipChildren = false
+            fun add(name: String, tap: () -> Unit) = addView(button(name, main = false, tap = tap).apply { textSize = 16f }, LinearLayout.LayoutParams(0, dp(50), 1f).apply { topMargin = dp(14); if (childCount > 0) marginStart = dp(12) })
+            add("Gallery") { if (!pickPicture()) said.text = "No gallery app found." }
+            add("PDF") { try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf"), 2) } catch (e: ActivityNotFoundException) { said.text = "No file picker found." } }
         })
         follow(eye, outline)
     }
